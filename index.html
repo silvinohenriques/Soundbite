@@ -38,6 +38,8 @@
   <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3m0 0L7.5 7.5M12 3l4.5 4.5M8 11H6a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 20v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 18.5V20M10 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm10 9v-1.5a3.5 3.5 0 0 0-2.5-3.35M15 4.15a3.5 3.5 0 0 1 0 6.7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-drive" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6M12 18v-6m0 6-2.5-2.5M12 18l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 </svg>
 
 <header class="top">
@@ -68,6 +70,7 @@
     <button role="tab" data-view="songs" aria-selected="false">Músicas</button>
   </div>
   <div id="list" aria-live="polite"></div>
+  <button id="btn-trash" type="button" class="trash-link" hidden><svg aria-hidden="true"><use href="#i-trash"/></svg><span id="trash-label">Apagados</span></button>
 </main>
 
 <!-- Página "Ouve isto": uma só gravação, aberta por um amigo a partir de um link. -->
@@ -193,6 +196,10 @@
         <button id="rn-compress" type="button" class="btn">Comprimir…</button>
       </div>
       <div id="rn-status" class="muted"></div>
+      <div class="rn-del">
+        <button id="rn-delete" type="button" class="btn small danger"><svg aria-hidden="true"><use href="#i-trash"/></svg>Apagar gravação</button>
+        <span class="muted">Vai para os Apagados, de onde a podes recuperar.</span>
+      </div>
     </div>
     <div class="sheet-foot">
       <button id="rn-go" type="submit" class="btn primary wide">Guardar</button>
@@ -233,6 +240,21 @@
   <div class="sheet-foot">
     <button id="sh-on" type="button" class="btn primary wide" hidden>Criar link</button>
     <button id="sh-send" type="button" class="btn primary wide" hidden><svg><use href="#i-share"/></svg>Enviar link</button>
+  </div>
+</dialog>
+
+<dialog id="trash" class="sheet" aria-labelledby="tr-h">
+  <div class="sheet-head">
+    <h2 id="tr-h">Apagados</h2>
+    <button id="tr-close" type="button" class="icon-btn" aria-label="Fechar">✕</button>
+  </div>
+  <div class="sheet-body">
+    <p class="cp-note">As gravações apagadas ficam na pasta “Soundbite – Apagados” do teu Drive. Não aparecem na app nem com o link da banda. <strong>Recuperar</strong> volta a pô-las no ensaio de onde saíram.</p>
+    <ol id="tr-list" class="tr-list"></ol>
+    <p id="tr-status" class="cp-note" aria-live="polite"></p>
+  </div>
+  <div class="sheet-foot">
+    <button id="tr-empty" type="button" class="btn wide danger" hidden>Esvaziar os apagados</button>
   </div>
 </dialog>
 

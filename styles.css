@@ -249,3 +249,19 @@ body.listen-mode { padding-bottom: 0; }
 .orig-info { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: .8rem; min-height: 32px; }
 .btn.small { min-height: 32px; padding: 0 10px; font-size: .8rem; }
 .btn.danger { border-color: #c0392b; color: #c0392b; }
+
+/* Apagados */
+.btn.danger svg, .trash-link svg { width: 18px; height: 18px; }
+.btn.wide.danger { background: transparent; }
+.btn.wide.danger.armed { background: var(--danger); border-color: var(--danger); color: var(--surface); }
+.rn-del { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding-top: 12px; border-top: 1px solid var(--line); font-size: .8rem; }
+.trash-link { display: flex; align-items: center; gap: 8px; margin: 18px auto 8px; padding: 8px 14px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font-size: .88rem; }
+.trash-link:hover { background: var(--surface-2); }
+.trash-link[hidden] { display: none; }
+.tr-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.tr-list li { display: flex; align-items: center; gap: 10px; padding: 10px 0; }
+.tr-list li + li { border-top: 1px solid var(--line); }
+.tr-main { flex: 1; min-width: 0; }
+.tr-main strong { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.tr-main span { font-size: .8rem; }
+.tr-empty-msg { text-align: center; padding: 18px 0; }

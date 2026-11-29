@@ -27,6 +27,8 @@ Se um ficheiro já for mais pequeno do que o perfil escolhido, a app envia o ori
 
 **Guardar o original.** Ao carregar com compressão e ao comprimir no lápis há a opção **Guardar uma cópia do original** (ligada por omissão). A cópia vai para uma pasta à parte no Drive, *Soundbite – Originais*, que não aparece na app nem fica visível com o link da banda. Na mesma caixa vês quantos ficheiros e quanto espaço a pasta ocupa, e o botão **Esvaziar** apaga-os de vez.
 
+**Apagar uma gravação.** Toca no lápis da gravação e depois em **Apagar gravação**. Não é apagada logo: vai para uma pasta à parte no Drive, *Soundbite – Apagados*, que não aparece na lista nem com o link da banda (e se tinha um link "ouve isto", esse link deixa de funcionar). No fundo da lista de ensaios há **Apagados**, com quantas gravações lá estão e quanto espaço ocupam. Aí podes **Recuperar** uma gravação (volta para o ensaio de onde saiu, e o link "ouve isto" volta a funcionar) ou **Esvaziar os apagados**, que pede confirmação e apaga de vez essas gravações e as cópias dos originais delas.
+
 ## Como a data do ensaio é escolhida
 
 Ao carregar, a app sugere uma data e tu podes mudá-la:
