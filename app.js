@@ -380,6 +380,7 @@
         S.noFolder = !folderId;
         S.rehearsals = folderId ? await loadFromDrive() : [];
         syncIndex();
+        refreshTrashInfo();
       }
       S.rehearsals.sort((a, b) => b.date.localeCompare(a.date) || a.title.localeCompare(b.title));
       if (!S.open.size && S.rehearsals[0]) S.open.add(S.rehearsals[0].id);
@@ -401,7 +402,7 @@
                 <div class="t-main"><span class="t-name">${song ? esc(`${shortDate(r.date)} · ${r.title}`) : esc(t.name)}</span>
                   <span class="t-meta">${song ? `<span>${esc(t.name)}</span>` : ''}${t.duration ? `<span class="num">${fmtDur(t.duration)}</span>` : ''}${t.size ? `<span class="num">${fmtSize(t.size)}</span>` : ''}${t.profile && PROFILES[t.profile] ? `<span class="badge ${t.profile}">${esc(PROFILES[t.profile].label)}</span>` : ''}${t.saved ? `<span class="badge">${esc(t.saved)}</span>` : ''}</span></div>
                 ${READONLY ? '' : `<button class="icon-btn t-share" data-share="${esc(r.id)}|${esc(t.id)}" title="Enviar a um amigo (ouve isto)" aria-label="Enviar ${esc(t.name)} a um amigo"><svg><use href="#i-share"/></svg></button>
-                <button class="icon-btn t-edit" data-rename="${esc(r.id)}|${esc(t.id)}" title="Mudar o nome" aria-label="Mudar o nome de ${esc(t.name)}"><svg><use href="#i-edit"/></svg></button>`}
+                <button class="icon-btn t-edit" data-rename="${esc(r.id)}|${esc(t.id)}" title="Editar (nome, ensaio, apagar)" aria-label="Editar ${esc(t.name)}"><svg><use href="#i-edit"/></svg></button>`}
                 ${t.link ? `<a class="icon-btn t-open" href="${esc(t.link)}" target="_blank" rel="noopener" title="${READONLY ? 'Descarregar ou abrir no Google Drive' : 'Abrir no Google Drive'}" aria-label="Abrir ${esc(t.name)} no Google Drive"><svg><use href="#i-drive"/></svg></a>` : ''}
               </li>`;
   }
@@ -454,6 +455,7 @@
     $('#btn-upload').hidden = READONLY || (!DEMO && (S.needLogin || S.noFolder));
     $('#btn-share').hidden = READONLY || (!DEMO && (S.needLogin || S.noFolder));
     $('#band-btn').disabled = READONLY;
+    renderTrashLink();
     const list = $('#list');
     $('#tabs').hidden = true;
 
@@ -669,11 +671,28 @@
     $('#rn-reh').innerHTML = opts.map((x) => `<option value="${esc(x.id)}"${x === r ? ' selected' : ''}>${esc(rehLabel(x))}</option>`).join('');
     $('#rn-status').textContent = '';
     $('#rn-go').disabled = false;
+    $('#rn-delete').disabled = false;
     $('#rn-size').hidden = !canCompress(t);
     $('#rn-size-val').textContent = [fmtSize(t.size) || 'tamanho desconhecido', t.profile && PROFILES[t.profile] ? PROFILES[t.profile].label : ''].filter(Boolean).join(' · ');
     rnDlg.showModal();
   }
   $('#rn-close').addEventListener('click', () => rnDlg.close());
+  $('#rn-delete').addEventListener('click', async () => {
+    if (!renaming) return;
+    const { t, r } = renaming;
+    $('#rn-delete').disabled = true; $('#rn-go').disabled = true;
+    $('#rn-status').textContent = 'A apagar…';
+    try {
+      await deleteTrack(r, t);
+      rnDlg.close();
+      toast(`“${t.name}” foi para os Apagados. Podes recuperá-la lá em baixo.`);
+    } catch (err) {
+      if (err.status === 401) clearSession();
+      $('#rn-status').textContent = err.message;
+      $('#rn-go').disabled = false;
+    }
+    $('#rn-delete').disabled = false;
+  });
   $('#rn-compress').addEventListener('click', () => { if (!renaming) return; rnDlg.close(); openCompress(renaming.r, renaming.t); });
   $('#rn-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -802,6 +821,186 @@
     });
   });
   function syncCpWarn() { $('#cp-warn').textContent = $('#cp-keep').checked ? 'O original fica guardado na pasta dos originais.' : 'Sem a cópia, a versão antiga é apagada e não dá para voltar atrás.'; }
+
+  // ---------- Apagados ----------
+  // Apagar uma gravação não a apaga logo: passa para uma pasta à parte, "Soundbite – Apagados", fora da pasta dos
+  // ensaios (não aparece na app nem com o link da banda). Guarda de onde saiu, para "Recuperar" a pôr no mesmo ensaio.
+  // "Esvaziar" apaga-as de vez (e as cópias dos originais dessas gravações).
+  let delFolderId = store.get('delFolder') || '';
+  const demoDeleted = [];
+  let trashInfo = null; // { n, bytes } ou null se ainda não se sabe
+  async function deletedFolder(create) {
+    if (delFolderId) {
+      try { const f = await driveGet('/files/' + encodeURIComponent(delFolderId), { fields: 'id,trashed' }); if (!f.trashed) return delFolderId; }
+      catch (e) { if (e.status === 401) throw e; }
+    }
+    const r = await driveGet('/files', { q: `mimeType = '${FOLDER}' and appProperties has { key='soundbite' and value='deleted' } and trashed = false`, fields: 'files(id)', pageSize: '1' });
+    delFolderId = r.files[0] ? r.files[0].id : '';
+    if (!delFolderId && create) {
+      delFolderId = (await drivePost('/files?fields=id', { name: 'Soundbite – Apagados', mimeType: FOLDER,
+        appProperties: { soundbite: 'deleted' }, description: 'Gravações apagadas na app Soundbite. Podem ser recuperadas na app até esvaziares a pasta.' })).id;
+    }
+    store.set('delFolder', delFolderId || null);
+    return delFolderId;
+  }
+  async function listDeleted() {
+    if (DEMO) return demoDeleted.map((x) => x.item);
+    const id = await deletedFolder(false);
+    if (!id) return [];
+    const out = []; let pageToken = '';
+    do {
+      const q = { q: `'${id}' in parents and trashed = false`, fields: 'nextPageToken, files(id,name,mimeType,size,createdTime,appProperties,webViewLink)', pageSize: '1000' };
+      if (pageToken) q.pageToken = pageToken;
+      const r = await driveGet('/files', q);
+      out.push(...r.files); pageToken = r.nextPageToken;
+    } while (pageToken);
+    return out.filter(isAudio).map((f) => {
+      const ap = f.appProperties || {};
+      return Object.assign(toTrack(f), { delAt: ap.delAt || f.createdTime, delFrom: ap.delFrom || '', delDate: ap.delDate || '', delTitle: ap.delTitle || '', delLoose: ap.delLoose === '1', delPublic: ap.delPublic === '1' });
+    }).sort((a, b) => b.delAt.localeCompare(a.delAt));
+  }
+  async function refreshTrashInfo() {
+    if (READONLY || (!DEMO && (!hasToken() || !folderId))) { trashInfo = null; renderTrashLink(); return; }
+    try {
+      const list = await listDeleted();
+      trashInfo = { n: list.length, bytes: list.reduce((a, t) => a + (t.size || 0), 0) };
+    } catch (e) { trashInfo = null; }
+    renderTrashLink();
+  }
+  function renderTrashLink() {
+    const b = $('#btn-trash');
+    b.hidden = READONLY || S.loading || (!DEMO && (S.needLogin || S.noFolder));
+    $('#trash-label').textContent = trashInfo && trashInfo.n
+      ? `Apagados · ${trashInfo.n} ${trashInfo.n === 1 ? 'gravação' : 'gravações'}, ${fmtSize(trashInfo.bytes)}` : 'Apagados';
+  }
+
+  async function deleteTrack(r, t) {
+    if (!DEMO && !t.demo) {
+      const dest = await deletedFolder(true);
+      const from = r.loose ? folderId : r.id;
+      // Se a gravação tinha um link "ouve isto", desliga-o (e volta a ligá-lo se for recuperada).
+      let pub = false;
+      try { pub = await isPublic(t.id); if (pub) await setPublic(t.id, false); } catch (e) { if (e.status === 401) throw e; }
+      await driveUpdate(t.id, { appProperties: { delFrom: from, delAt: new Date().toISOString(), delDate: r.date, delTitle: r.title, delLoose: r.loose ? '1' : '0', delPublic: pub ? '1' : '0' } },
+        { addParents: dest, removeParents: from });
+    } else {
+      demoDeleted.push({ item: Object.assign({}, t, { delAt: new Date().toISOString(), delFrom: r.id, delDate: r.date, delTitle: r.title, delLoose: !!r.loose }), t });
+    }
+    r.tracks.splice(r.tracks.indexOf(t), 1);
+    if (!r.tracks.length) S.rehearsals.splice(S.rehearsals.indexOf(r), 1);
+    if (S.current && S.current.track === t) { audio.pause(); audio.removeAttribute('src'); S.current = null; $('#player').hidden = true; }
+    uncacheBlob(t.id);
+    render();
+    syncIndex();
+    refreshTrashInfo();
+  }
+
+  async function restoreTrack(d) {
+    if (DEMO || d.demo) {
+      const i = demoDeleted.findIndex((x) => x.item.id === d.id); if (i < 0) return;
+      const { t } = demoDeleted.splice(i, 1)[0];
+      let r = S.rehearsals.find((x) => x.id === d.delFrom);
+      if (!r) S.rehearsals.push(r = { id: d.delFrom, date: d.delDate, title: d.delTitle, tracks: [], loose: d.delLoose });
+      r.tracks.push(t); r.tracks.sort((a, b) => a.name.localeCompare(b.name, 'pt', { numeric: true }));
+      S.rehearsals.sort((a, b) => b.date.localeCompare(a.date) || a.title.localeCompare(b.title));
+      S.open.add(r.id);
+      render(); refreshTrashInfo();
+      return r;
+    }
+    if (!folderId) await findRootFolder();
+    // Volta para o ensaio de onde saiu. Se essa pasta foi para o lixo do Drive, tira-a de lá; se já não existe, cria-a outra vez.
+    let target = d.delLoose ? folderId : d.delFrom;
+    if (!d.delLoose) {
+      try {
+        const f = await driveGet('/files/' + encodeURIComponent(target), { fields: 'id,trashed' });
+        if (f.trashed) await driveUpdate(target, { trashed: false });
+      } catch (e) {
+        if (e.status === 401) throw e;
+        target = await ensureRehearsalFolder(d.delDate || todayISO(new Date()), d.delTitle || 'Ensaio');
+      }
+    }
+    if (!target) target = folderId;
+    const clear = { delFrom: null, delAt: null, delDate: null, delTitle: null, delLoose: null, delPublic: null };
+    await driveUpdate(d.id, { appProperties: clear }, { addParents: target, removeParents: await deletedFolder(false) });
+    if (d.delPublic) await setPublic(d.id, true).catch(() => {});
+    await load();
+    refreshTrashInfo();
+    return S.rehearsals.find((x) => x.tracks.some((t) => t.id === d.id));
+  }
+
+  async function emptyDeleted() {
+    if (DEMO) { demoDeleted.length = 0; return; }
+    const list = await listDeleted();
+    const ids = new Set(list.map((t) => t.id));
+    const auth = async () => ({ Authorization: 'Bearer ' + await token() });
+    for (const t of list) {
+      const res = await fetch(`${API}/files/${encodeURIComponent(t.id)}`, { method: 'DELETE', headers: await auth() });
+      if (!res.ok && res.status !== 404) throw await driveError(res);
+    }
+    // As cópias dos originais destas gravações já não servem para nada.
+    for (const f of await listOriginals().catch(() => [])) {
+      if (!(f.appProperties && ids.has(f.appProperties.of))) continue;
+      await fetch(`${API}/files/${encodeURIComponent(f.id)}`, { method: 'DELETE', headers: await auth() }).catch(() => {});
+    }
+  }
+
+  const trDlg = $('#trash');
+  let trList = [];
+  async function openTrash() {
+    $('#tr-status').textContent = '';
+    disarmEmpty();
+    $('#tr-list').innerHTML = '<li class="tr-empty-msg muted">A carregar…</li>';
+    $('#tr-empty').hidden = true;
+    trDlg.showModal();
+    try { trList = await listDeleted(); renderTrash(); }
+    catch (e) { if (e.status === 401) clearSession(); $('#tr-list').innerHTML = ''; $('#tr-status').textContent = e.message; }
+  }
+  function renderTrash() {
+    const bytes = trList.reduce((a, t) => a + (t.size || 0), 0);
+    trashInfo = { n: trList.length, bytes }; renderTrashLink();
+    $('#tr-list').innerHTML = trList.length ? trList.map((d) => {
+      const when = d.delAt ? new Date(d.delAt).toLocaleDateString('pt-PT', { day: 'numeric', month: 'short' }).replace(/\./g, '') : '';
+      const from = d.delDate ? `${shortDate(d.delDate)} · ${d.delTitle || 'Ensaio'}` : 'ensaio desconhecido';
+      const meta = [`De ${from}`, d.duration ? fmtDur(d.duration) : '', fmtSize(d.size), when ? `apagada a ${when}` : ''].filter(Boolean).join(' · ');
+      return `<li><div class="tr-main"><strong>${esc(d.name)}</strong><span class="muted">${esc(meta)}</span></div>
+        <button type="button" class="btn small" data-restore="${esc(d.id)}"><svg aria-hidden="true"><use href="#i-undo"/></svg>Recuperar</button></li>`;
+    }).join('') : '<li class="tr-empty-msg muted">Não há gravações apagadas.</li>';
+    $('#tr-empty').hidden = !trList.length;
+    if (trList.length) $('#tr-empty').textContent = `Esvaziar os apagados (${fmtSize(bytes)})`;
+  }
+  function disarmEmpty() { const b = $('#tr-empty'); delete b.dataset.armed; b.classList.remove('armed'); b.disabled = false; }
+  $('#tr-close').addEventListener('click', () => trDlg.close());
+  $('#btn-trash').addEventListener('click', openTrash);
+  $('#tr-list').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-restore]'); if (!b) return;
+    const d = trList.find((x) => x.id === b.dataset.restore); if (!d) return;
+    b.disabled = true; b.lastChild.textContent = 'A recuperar…';
+    try {
+      const r = await restoreTrack(d);
+      trList = trList.filter((x) => x !== d);
+      renderTrash();
+      if (r) S.open.add(r.id);
+      render();
+      toast(r ? `Recuperada para ${rehLabel(r)}.` : 'Gravação recuperada.');
+    } catch (err) {
+      if (err.status === 401) clearSession();
+      $('#tr-status').textContent = err.message;
+      b.disabled = false; b.lastChild.textContent = 'Recuperar';
+    }
+  });
+  $('#tr-empty').addEventListener('click', async () => {
+    const b = $('#tr-empty');
+    if (!b.dataset.armed) {
+      b.dataset.armed = '1'; b.classList.add('armed');
+      b.textContent = `Apagar de vez ${trList.length} ${trList.length === 1 ? 'gravação' : 'gravações'}? Não dá para desfazer.`;
+      return;
+    }
+    b.disabled = true; b.textContent = 'A apagar…';
+    try { await emptyDeleted(); trList = []; toast('Apagados esvaziados.'); }
+    catch (err) { if (err.status === 401) clearSession(); $('#tr-status').textContent = err.message; try { trList = await listDeleted(); } catch (e2) { /* fica a lista antiga */ } }
+    disarmEmpty();
+    renderTrash();
+  });
 
   // ---------- Comprimir uma gravação que já está no Drive ----------
   // Descarrega o ficheiro, comprime-o no aparelho e envia o resultado para o MESMO ficheiro do Drive
