@@ -719,6 +719,90 @@
     }
   });
 
+  // ---------- Originais ----------
+  // Cópia do ficheiro original (antes de comprimir) numa pasta à parte, "Soundbite – Originais", fora da pasta dos
+  // ensaios: assim não aparece na lista e não fica visível com o link da banda.
+  let origFolderId = store.get('origFolder') || '';
+  const demoOriginals = [];
+  const keepOriginal = () => store.get('keepOriginal') !== '0';
+  async function originalsFolder(create) {
+    if (origFolderId) {
+      try { const f = await driveGet('/files/' + encodeURIComponent(origFolderId), { fields: 'id,trashed' }); if (!f.trashed) return origFolderId; }
+      catch (e) { if (e.status === 401) throw e; }
+    }
+    const r = await driveGet('/files', { q: `mimeType = '${FOLDER}' and appProperties has { key='soundbite' and value='originals' } and trashed = false`, fields: 'files(id)', pageSize: '1' });
+    origFolderId = r.files[0] ? r.files[0].id : '';
+    if (!origFolderId && create) {
+      origFolderId = (await drivePost('/files?fields=id', { name: 'Soundbite – Originais', mimeType: FOLDER,
+        appProperties: { soundbite: 'originals' }, description: 'Cópias dos ficheiros originais, antes de comprimir (criado pela app Soundbite).' })).id;
+    }
+    store.set('origFolder', origFolderId || null);
+    return origFolderId;
+  }
+  async function listOriginals() {
+    if (DEMO) return demoOriginals;
+    const id = await originalsFolder(false);
+    if (!id) return [];
+    const out = []; let pageToken = '';
+    do {
+      const q = { q: `'${id}' in parents and trashed = false`, fields: 'nextPageToken, files(id,size,appProperties)', pageSize: '1000' };
+      if (pageToken) q.pageToken = pageToken;
+      const r = await driveGet('/files', q);
+      out.push(...r.files); pageToken = r.nextPageToken;
+    } while (pageToken);
+    return out;
+  }
+  const origName = (r, name, ext) => `${r ? `${r.date} · ${r.title} · ` : ''}${name}${ext}`;
+  // Ficheiro novo (no upload): envia o original para a pasta.
+  async function backupUpload(file, name, ofId, onProgress) {
+    if (DEMO) { demoOriginals.push({ id: 'o' + Date.now(), size: file.size, appProperties: { of: ofId } }); return; }
+    const parent = await originalsFolder(true);
+    await uploadToDrive(file, name, parent, { soundbite: 'original', of: ofId }, onProgress);
+  }
+  // Ficheiro que já está no Drive (no comprimir): cópia feita pelo próprio Drive, sem voltar a enviar nada.
+  async function backupCopy(t, name, size) {
+    const have = (await listOriginals()).some((f) => f.appProperties && f.appProperties.of === t.id);
+    if (have) return false; // já há uma cópia (por exemplo, guardada no upload)
+    if (DEMO) { demoOriginals.push({ id: 'o' + Date.now(), size, appProperties: { of: t.id } }); return true; }
+    const parent = await originalsFolder(true);
+    await drivePost(`/files/${encodeURIComponent(t.id)}/copy?fields=id`, { name, parents: [parent], appProperties: { soundbite: 'original', of: t.id } });
+    return true;
+  }
+  async function clearOriginals() {
+    if (DEMO) { demoOriginals.length = 0; return; }
+    for (const f of await listOriginals()) {
+      const res = await fetch(`${API}/files/${encodeURIComponent(f.id)}`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + await token() } });
+      if (!res.ok && res.status !== 404) throw await driveError(res);
+    }
+  }
+  // Caixa "Guardar uma cópia do original" (igual no Carregar e no Comprimir).
+  async function renderKeepBox(box) {
+    $('[data-keep]', box).checked = keepOriginal();
+    const info = $('[data-orig-info]', box), btn = $('[data-orig-clear]', box);
+    btn.hidden = true; btn.classList.remove('danger'); btn.textContent = 'Esvaziar'; delete btn.dataset.armed;
+    if (!DEMO && !hasToken()) { info.textContent = ''; return; }
+    info.textContent = 'Pasta dos originais: a verificar…';
+    try {
+      const list = await listOriginals();
+      const bytes = list.reduce((a, f) => a + Number(f.size || 0), 0);
+      info.textContent = list.length ? `Pasta dos originais: ${list.length} ${list.length === 1 ? 'ficheiro' : 'ficheiros'}, ${fmtSize(bytes)}` : 'Pasta dos originais: vazia';
+      btn.hidden = !list.length;
+    } catch (e) { info.textContent = ''; }
+  }
+  document.querySelectorAll('.keep-box').forEach((box) => {
+    $('[data-keep]', box).addEventListener('change', (e) => { store.set('keepOriginal', e.target.checked ? '1' : '0'); syncCpWarn(); });
+    $('[data-orig-clear]', box).addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      if (!btn.dataset.armed) { btn.dataset.armed = '1'; btn.classList.add('danger'); btn.textContent = 'Apagar de vez?'; return; }
+      btn.disabled = true; btn.textContent = 'A apagar…';
+      try { await clearOriginals(); toast('Pasta dos originais esvaziada.'); }
+      catch (err) { if (err.status === 401) clearSession(); toast(err.message); }
+      btn.disabled = false;
+      renderKeepBox(box);
+    });
+  });
+  function syncCpWarn() { $('#cp-warn').textContent = $('#cp-keep').checked ? 'O original fica guardado na pasta dos originais.' : 'Sem a cópia, a versão antiga é apagada e não dá para voltar atrás.'; }
+
   // ---------- Comprimir uma gravação que já está no Drive ----------
   // Descarrega o ficheiro, comprime-o no aparelho e envia o resultado para o MESMO ficheiro do Drive
   // (o id não muda, por isso os links da banda e "ouve isto" continuam a funcionar). Depois apaga as
@@ -753,6 +837,8 @@
     cpStatus(msg, null);
     $('#cp-go').disabled = !sel;
     $('#cp-go').textContent = 'Comprimir e substituir';
+    renderKeepBox($('#cp-keepbox')).then(syncCpWarn);
+    syncCpWarn();
     cpDlg.showModal();
   }
   function cpStatus(msg, pct) {
@@ -809,6 +895,12 @@
       const name = t.name + '.mp3';
       const originalSize = t.originalSize && t.originalSize > before ? t.originalSize : before;
       const duration = t.duration || res.duration;
+      let kept = false;
+      if ($('#cp-keep').checked) {
+        cpStatus('A guardar uma cópia do original…', 0.7);
+        const ext = ((t.file || '').match(/\.[a-z0-9]{2,5}$/i) || [''])[0];
+        kept = await backupCopy(t, origName(cp.r, t.name, ext), before);
+      }
       if (live) {
         cpStatus('A enviar para o Drive…', 0.7);
         await replaceOnDrive(t.id, res.blob, { name, mimeType: 'audio/mpeg',
@@ -821,7 +913,8 @@
       else cacheBlob(t.id, res.blob);
       Object.assign(t, { size: after, profile: key, file: name, mime: 'audio/mpeg', duration, originalSize, saved: '' });
       const pct = Math.round((1 - after / before) * 100);
-      cpStatus(`Pronto: de ${fmtSize(before)} para ${fmtSize(after)} (${pct}% mais pequeno).`, 1);
+      cpStatus(`Pronto: de ${fmtSize(before)} para ${fmtSize(after)} (${pct}% mais pequeno).${kept ? ' O original ficou na pasta dos originais.' : ''}`, 1);
+      renderKeepBox($('#cp-keepbox'));
       cp.done = true;
       $('#cp-go').textContent = 'Fechar';
       $('#cp-go').disabled = false;
@@ -1027,6 +1120,7 @@
     if (!$('#up-date').value) $('#up-date').value = todayISO();
     suggestTitle();
     renderAccount(); renderProfiles(); renderUpList(); syncGo();
+    renderKeepBox($('#up-keepbox'));
     dlg.showModal();
   }
   $('#btn-upload').addEventListener('click', openUpload);
@@ -1079,6 +1173,7 @@
     if (up.files.some((f) => f.duration > 5400 || f.file.size > 400e6) && key !== 'original')
       msg += (msg ? ' ' : '') + 'Há gravações muito longas: no telemóvel a compressão pode falhar por falta de memória. Se acontecer, faz este envio no computador.';
     note.textContent = msg; note.hidden = !msg;
+    $('#up-keepbox').hidden = key === 'original';
   }
   $('#up-profiles').addEventListener('change', () => { store.set('profile', selectedProfile()); renderProfiles(); });
 
@@ -1245,6 +1340,7 @@
     const title = ($('#up-title').value || 'Ensaio').trim();
     if (!date) { toast('Escolhe a data do ensaio.'); return; }
     const key = selectedProfile();
+    const keep = key !== 'original' && $('#up-keep').checked;
     up.busy = true; syncGo();
     let wakeLock = null;
     try { wakeLock = navigator.wakeLock && await navigator.wakeLock.request('screen'); } catch (e) { /* opcional */ }
@@ -1266,12 +1362,20 @@
           reh = reh || findOrMakeDemoReh(date, title);
           const t = { id: 'up' + f.id, name: stripExt(name), duration, size: blob.size, profile: used, blobUrl: URL.createObjectURL(blob), hash: f.hash || null, originalSize: f.file.size, saved: used === 'original' && key !== 'original' ? 'já era leve' : '' };
           reh.tracks.push(t); f.track = t; f.reh = reh;
+          if (keep && blob !== f.file) await backupUpload(f.file, '', t.id);
         } else {
           parentId = parentId || await ensureRehearsalFolder(date, title);
           setItem(f, { state: 'work', status: 'A enviar para o Drive…' });
           const base = key === 'original' ? 0 : 0.5;
-          await uploadToDrive(blob, name, parentId, { duration: String(Math.round(duration || 0)), profile: used, originalSize: String(f.file.size), ...(f.hash ? { hash: f.hash } : {}) },
-            (p) => setItem(f, { pct: base + p * (1 - base), status: `A enviar… ${Math.round(p * 100)}%` }));
+          const backup = keep && blob !== f.file;
+          const span = backup ? (1 - base) / 2 : 1 - base;
+          const sent = await uploadToDrive(blob, name, parentId, { duration: String(Math.round(duration || 0)), profile: used, originalSize: String(f.file.size), ...(f.hash ? { hash: f.hash } : {}) },
+            (p) => setItem(f, { pct: base + p * span, status: `A enviar… ${Math.round(p * 100)}%` }));
+          if (backup) {
+            setItem(f, { status: 'A guardar o original…' });
+            await backupUpload(f.file, origName({ date, title }, song, ext0), sent.id,
+              (p) => setItem(f, { pct: base + span + p * span, status: `A guardar o original… ${Math.round(p * 100)}%` }));
+          }
         }
         ok++;
         const saved = blob !== f.file ? ` · ${Math.round((1 - blob.size / f.file.size) * 100)}% mais pequeno` : (key !== 'original' ? ' · enviado o original, que já era leve' : '');
@@ -1282,6 +1386,7 @@
     }
     up.busy = false; syncGo();
     try { wakeLock && wakeLock.release(); } catch (e) { /* ok */ }
+    renderKeepBox($('#up-keepbox'));
     if (ok) {
       titleTouched = false;
       toast(DEMO ? 'Pronto. Podes ouvir o resultado na lista.' : `${ok} ${ok === 1 ? 'gravação enviada' : 'gravações enviadas'}.`);
