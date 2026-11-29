@@ -545,10 +545,9 @@
   // Sem login, a gravação toca diretamente do Drive (começa logo, sem descarregar tudo primeiro).
   const mediaUrl = (id) => `${API}/files/${encodeURIComponent(id)}?alt=media&key=${encodeURIComponent(needKey())}`;
   const blobCache = [];
-  async function fetchAudio(t) {
-    const hit = blobCache.find((x) => x.id === t.id);
-    if (hit) return hit.url;
-    const res = await fetch(`${API}/files/${t.id}?alt=media`, { headers: { Authorization: 'Bearer ' + await token() } });
+  async function downloadFile(t, onProgress) {
+    if (t.blobUrl) return (await fetch(t.blobUrl)).blob();
+    const res = await fetch(`${API}/files/${encodeURIComponent(t.id)}?alt=media`, { headers: { Authorization: 'Bearer ' + await token() } });
     if (!res.ok) throw await driveError(res);
     const total = Number(res.headers.get('Content-Length')) || t.size || 0;
     const parts = [];
@@ -558,13 +557,30 @@
         const { done, value } = await reader.read();
         if (done) break;
         parts.push(value); got += value.length;
-        if (total && S.current && S.current.track === t) $('#pl-sub').textContent = `A descarregar… ${Math.min(99, Math.round((got / total) * 100))}%`;
+        if (total && onProgress) onProgress(Math.min(0.99, got / total));
       }
     } else parts.push(await res.arrayBuffer());
-    const url = URL.createObjectURL(new Blob(parts, { type: t.mime || 'audio/mpeg' }));
-    blobCache.push({ id: t.id, url });
+    return new Blob(parts, { type: t.mime || 'audio/mpeg' });
+  }
+  function cacheBlob(id, blob) {
+    const url = URL.createObjectURL(blob);
+    blobCache.push({ id, url });
     while (blobCache.length > 4) URL.revokeObjectURL(blobCache.shift().url);
     return url;
+  }
+  function uncacheBlob(id) {
+    const i = blobCache.findIndex((x) => x.id === id);
+    if (i < 0) return;
+    const [hit] = blobCache.splice(i, 1);
+    if (!(S.current && S.current.track.id === id)) URL.revokeObjectURL(hit.url); // não corta o que está a tocar
+  }
+  async function fetchAudio(t) {
+    const hit = blobCache.find((x) => x.id === t.id);
+    if (hit) return hit.url;
+    const blob = await downloadFile(t, (p) => {
+      if (S.current && S.current.track === t) $('#pl-sub').textContent = `A descarregar… ${Math.round(p * 100)}%`;
+    });
+    return cacheBlob(t.id, blob);
   }
 
   function step(dir) {
@@ -653,9 +669,12 @@
     $('#rn-reh').innerHTML = opts.map((x) => `<option value="${esc(x.id)}"${x === r ? ' selected' : ''}>${esc(rehLabel(x))}</option>`).join('');
     $('#rn-status').textContent = '';
     $('#rn-go').disabled = false;
+    $('#rn-size').hidden = !canCompress(t);
+    $('#rn-size-val').textContent = [fmtSize(t.size) || 'tamanho desconhecido', t.profile && PROFILES[t.profile] ? PROFILES[t.profile].label : ''].filter(Boolean).join(' · ');
     rnDlg.showModal();
   }
   $('#rn-close').addEventListener('click', () => rnDlg.close());
+  $('#rn-compress').addEventListener('click', () => { if (!renaming) return; rnDlg.close(); openCompress(renaming.r, renaming.t); });
   $('#rn-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!renaming) return;
@@ -697,6 +716,125 @@
       if (err.status === 401) { clearSession(); }
       $('#rn-status').textContent = err.message;
       $('#rn-go').disabled = false;
+    }
+  });
+
+  // ---------- Comprimir uma gravação que já está no Drive ----------
+  // Descarrega o ficheiro, comprime-o no aparelho e envia o resultado para o MESMO ficheiro do Drive
+  // (o id não muda, por isso os links da banda e "ouve isto" continuam a funcionar). Depois apaga as
+  // versões antigas que o Drive guarda, para o espaço ser mesmo libertado.
+  const cpDlg = $('#compress');
+  let cp = null;
+  const canCompress = (t) => !READONLY && (!t.demo || !!t.blobUrl);
+  const cpKeys = ['leve', 'normal', 'estudio'];
+  function cpOptions(t) {
+    return cpKeys.map((k) => {
+      const est = t.duration ? t.duration * PROFILES[k].kbps * 125 : null;
+      const off = t.profile === k ? 'É a qualidade atual' : (t.size && est && est >= t.size * 0.9) ? 'Já está mais leve do que isto' : '';
+      return { k, est, off };
+    });
+  }
+  function openCompress(r, t) {
+    cp = { r, t, busy: false };
+    const bits = [fmtSize(t.size) || 'tamanho desconhecido'];
+    if (t.profile && PROFILES[t.profile]) bits.push(PROFILES[t.profile].label);
+    if (t.duration) bits.push(fmtDur(t.duration));
+    $('#cp-now').innerHTML = `<strong>${esc(t.name)}</strong><br>Agora: ${esc(bits.join(' · '))}`
+      + (t.originalSize && t.size && t.originalSize > t.size * 1.05 ? `<br>O ficheiro original tinha ${esc(fmtSize(t.originalSize))}.` : '');
+    const opts = cpOptions(t);
+    const pref = store.get('profile');
+    const sel = (opts.find((o) => o.k === pref && !o.off) || opts.find((o) => !o.off) || {}).k;
+    $('#cp-profiles').innerHTML = opts.map((o) => `
+      <label class="profile${o.off ? ' off' : ''}"><input type="radio" name="cp-profile" value="${o.k}"${o.k === sel ? ' checked' : ''}${o.off ? ' disabled' : ''}>
+        <strong>${esc(PROFILES[o.k].label)}</strong><span>${esc(PROFILES[o.k].desc)}</span>
+        <span class="est">${esc(o.off || (o.est ? `≈ ${fmtSize(o.est)}${t.size ? ` · −${Math.round((1 - o.est / t.size) * 100)}%` : ''}` : `≈ ${nf1.format(PROFILES[o.k].kbps * 0.45)} MB por hora`))}</span></label>`).join('');
+    let msg = sel ? '' : 'Esta gravação já está leve: comprimir mais não poupava espaço.';
+    if (sel && (t.duration > 5400 || t.size > 400e6)) msg = 'Gravação muito longa: no telemóvel a compressão pode falhar por falta de memória. Se acontecer, faz isto no computador.';
+    cpStatus(msg, null);
+    $('#cp-go').disabled = !sel;
+    $('#cp-go').textContent = 'Comprimir e substituir';
+    cpDlg.showModal();
+  }
+  function cpStatus(msg, pct) {
+    $('#cp-status').textContent = msg || '';
+    $('#cp-bar').hidden = pct == null;
+    if (pct != null) $('#cp-bar span').style.width = Math.round(pct * 100) + '%';
+  }
+  const cpClose = () => { if (cp && cp.busy) toast('Espera que a compressão termine.'); else cpDlg.close(); };
+  $('#cp-close').addEventListener('click', cpClose);
+  cpDlg.addEventListener('cancel', (e) => { if (cp && cp.busy) { e.preventDefault(); cpClose(); } });
+
+  async function replaceOnDrive(id, blob, meta, onProgress) {
+    const init = await fetch(`${UPLOAD}/${encodeURIComponent(id)}?uploadType=resumable&fields=id,name,size,mimeType`, {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer ' + await token(), 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': blob.type || 'audio/mpeg' },
+      body: JSON.stringify(meta)
+    });
+    if (!init.ok) throw await driveError(init);
+    const loc = init.headers.get('Location');
+    if (!loc) throw new Error('O Google Drive não devolveu o endereço de envio.');
+    return xhrPut(loc, blob, onProgress);
+  }
+  // O Drive guarda a versão anterior de um ficheiro (e conta para o espaço ocupado). Apaga todas menos a atual.
+  async function dropOldRevisions(id) {
+    const f = await driveGet(`/files/${encodeURIComponent(id)}`, { fields: 'headRevisionId' });
+    const r = await driveGet(`/files/${encodeURIComponent(id)}/revisions`, { fields: 'revisions(id)', pageSize: '200' });
+    for (const v of (r.revisions || [])) {
+      if (v.id === f.headRevisionId) continue;
+      await fetch(`${API}/files/${encodeURIComponent(id)}/revisions/${encodeURIComponent(v.id)}`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + await token() } });
+    }
+  }
+
+  $('#cp-go').addEventListener('click', async () => {
+    if (cp && cp.done) { cpDlg.close(); return; }
+    if (!cp || cp.busy) return;
+    const key = ($('input[name="cp-profile"]:checked') || {}).value;
+    if (!key) return;
+    const { t } = cp;
+    const live = !DEMO && !t.demo;
+    cp.busy = true; $('#cp-go').disabled = true;
+    let wakeLock = null;
+    try { wakeLock = navigator.wakeLock && await navigator.wakeLock.request('screen'); } catch (e) { /* opcional */ }
+    try {
+      cpStatus('A descarregar do Drive…', 0);
+      const src = await downloadFile(t, (p) => cpStatus(`A descarregar… ${Math.round(p * 100)}%`, p * 0.3));
+      cpStatus('A ler o áudio…', 0.3);
+      const res = await compress(src, key, (p) => cpStatus(`A comprimir… ${Math.round(p * 100)}%`, 0.3 + p * (live ? 0.4 : 0.7)));
+      const before = src.size, after = res.blob.size;
+      if (after >= before * 0.95) {
+        cpStatus(`Comprimir não poupava espaço (${fmtSize(before)} para ${fmtSize(after)}), por isso a gravação ficou como estava.`, null);
+        $('#cp-go').disabled = false;
+        return;
+      }
+      const name = t.name + '.mp3';
+      const originalSize = t.originalSize && t.originalSize > before ? t.originalSize : before;
+      const duration = t.duration || res.duration;
+      if (live) {
+        cpStatus('A enviar para o Drive…', 0.7);
+        await replaceOnDrive(t.id, res.blob, { name, mimeType: 'audio/mpeg',
+          appProperties: { profile: key, duration: String(Math.round(duration || 0)), originalSize: String(originalSize) } },
+          (p) => cpStatus(`A enviar… ${Math.round(p * 100)}%`, 0.7 + p * 0.3));
+        await dropOldRevisions(t.id).catch(() => { /* fica a versão antiga; o Drive apaga-a sozinho ao fim de 30 dias */ });
+      }
+      uncacheBlob(t.id);
+      if (t.blobUrl) t.blobUrl = URL.createObjectURL(res.blob);
+      else cacheBlob(t.id, res.blob);
+      Object.assign(t, { size: after, profile: key, file: name, mime: 'audio/mpeg', duration, originalSize, saved: '' });
+      const pct = Math.round((1 - after / before) * 100);
+      cpStatus(`Pronto: de ${fmtSize(before)} para ${fmtSize(after)} (${pct}% mais pequeno).`, 1);
+      cp.done = true;
+      $('#cp-go').textContent = 'Fechar';
+      $('#cp-go').disabled = false;
+      render();
+      syncIndex();
+      toast(`Comprimida: ${fmtSize(before)} → ${fmtSize(after)}.`);
+    } catch (e) {
+      if (e.status === 401) { clearSession(); }
+      cpStatus(e.message || String(e), null);
+      $('#cp-go').disabled = false;
+    } finally {
+      cp.busy = false;
+      try { wakeLock && wakeLock.release(); } catch (e) { /* ok */ }
     }
   });
 
