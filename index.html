@@ -129,7 +129,11 @@
       <legend>Qualidade</legend>
       <div id="up-profiles" class="profile-grid"></div>
     </fieldset>
-    <p id="up-note" class="note" hidden></p>
+    <p id="up-note" class="cp-note" hidden></p>
+    <div class="keep-box" id="up-keepbox">
+      <label class="keep"><input type="checkbox" id="up-keep" data-keep> <span><strong>Guardar uma cópia do original</strong><br><span class="muted">Na pasta “Soundbite – Originais” do teu Drive. Só tu a vês.</span></span></label>
+      <div class="orig-info"><span class="muted" data-orig-info></span><button type="button" class="btn small" data-orig-clear hidden>Esvaziar</button></div>
+    </div>
   </div>
   <div class="sheet-foot">
     <button id="up-go" class="btn primary wide" disabled>Comprimir e enviar</button>
@@ -151,6 +155,30 @@
   </div>
 </dialog>
 
+<dialog id="compress" class="sheet" aria-labelledby="cp-h">
+  <div class="sheet-head">
+    <h2 id="cp-h">Comprimir gravação</h2>
+    <button id="cp-close" class="icon-btn" aria-label="Fechar">✕</button>
+  </div>
+  <div class="sheet-body">
+    <p id="cp-now" class="cp-note"></p>
+    <fieldset class="profiles">
+      <legend>Nova qualidade</legend>
+      <div id="cp-profiles" class="profile-grid"></div>
+    </fieldset>
+    <div class="keep-box" id="cp-keepbox">
+      <label class="keep"><input type="checkbox" id="cp-keep" data-keep> <span><strong>Guardar uma cópia do original</strong><br><span class="muted">Na pasta “Soundbite – Originais” do teu Drive. Só tu a vês.</span></span></label>
+      <div class="orig-info"><span class="muted" data-orig-info></span><button type="button" class="btn small" data-orig-clear hidden>Esvaziar</button></div>
+    </div>
+    <p class="cp-note">O ficheiro é substituído no mesmo sítio do Drive, por isso os links que já enviaste continuam a funcionar. <span id="cp-warn">Sem a cópia, a versão antiga é apagada e não dá para voltar atrás.</span></p>
+    <div id="cp-bar" class="cp-bar" hidden><span></span></div>
+    <p id="cp-status" class="cp-note" aria-live="polite"></p>
+  </div>
+  <div class="sheet-foot">
+    <button id="cp-go" class="btn primary wide">Comprimir e substituir</button>
+  </div>
+</dialog>
+
 <dialog id="rename" class="sheet" aria-labelledby="rn-h">
   <form id="rn-form" method="dialog">
     <div class="sheet-head">
@@ -160,6 +188,10 @@
     <div class="sheet-body">
       <label class="field"><span>Nome da gravação</span><input id="rn-name" type="text" maxlength="120" required autocomplete="off" enterkeyhint="done"></label>
       <label class="field"><span>Ensaio</span><select id="rn-reh"></select></label>
+      <div id="rn-size" class="rn-size">
+        <span><span class="muted">Tamanho no Drive</span><br><strong id="rn-size-val" class="num"></strong></span>
+        <button id="rn-compress" type="button" class="btn">Comprimir…</button>
+      </div>
       <div id="rn-status" class="muted"></div>
     </div>
     <div class="sheet-foot">

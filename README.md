@@ -23,6 +23,10 @@ A Soundbite é uma app web para ouvir e organizar as gravações dos ensaios. Ne
 
 Se um ficheiro já for mais pequeno do que o perfil escolhido, a app envia o original.
 
+**Comprimir depois de carregar.** Se carregaste uma gravação em *Original* (ou numa qualidade alta), toca no lápis da gravação e depois em **Comprimir…**. A app descarrega o ficheiro, comprime-o no telemóvel e substitui-o no mesmo ficheiro do Drive, por isso os links da banda e "ouve isto" continuam a funcionar. A versão antiga é apagada do Drive para libertar espaço.
+
+**Guardar o original.** Ao carregar com compressão e ao comprimir no lápis há a opção **Guardar uma cópia do original** (ligada por omissão). A cópia vai para uma pasta à parte no Drive, *Soundbite – Originais*, que não aparece na app nem fica visível com o link da banda. Na mesma caixa vês quantos ficheiros e quanto espaço a pasta ocupa, e o botão **Esvaziar** apaga-os de vez.
+
 ## Como a data do ensaio é escolhida
 
 Ao carregar, a app sugere uma data e tu podes mudá-la:
