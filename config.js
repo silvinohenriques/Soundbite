@@ -13,5 +13,5 @@ window.SOUNDBITE_CONFIG = {
 
   // Chave da API web do Firebase (projeto Firebase ligado ao mesmo projeto Google Cloud), para o registo de utilizadores.
   // Vazia = sem registo. Ver GUIA.md, "Abrir a app a outras bandas".
-  firebaseApiKey: ""
+  firebaseApiKey: "AIzaSyAYKtCZ7_pujSZhcobFyNHblu_VEi6Lehw"
 };
