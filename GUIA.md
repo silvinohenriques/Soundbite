@@ -4,7 +4,7 @@ A Soundbite é uma app web para ouvir e organizar as gravações dos ensaios. Ne
 
 ## Como funciona
 
-- **As gravações ficam no teu Google Drive**, numa pasta privada chamada *Soundbite – Ensaios* que a própria app cria. Ninguém mais a vê até criares um link de partilha (ver *Partilhar com a banda e com amigos*).
+- **As gravações ficam no teu Google Drive**, numa pasta privada por banda (*Soundbite – Nome da banda*) que a própria app cria. Uma conta pode ter várias bandas: toca no nome da banda no topo para trocar, mudar o nome ou criar outra. Ninguém mais a vê até criares um link de partilha (ver *Partilhar com a banda e com amigos*).
 - **Cada ensaio é uma subpasta com a data**, por exemplo `2026-11-20 · Ensaio`. A app mostra os ensaios por mês, do mais recente para o mais antigo.
 - **Entras com a tua conta Google.** A app só tem acesso à pasta que ela criou e ao que lá carregaste pela app, não ao resto do teu Drive.
 - **Para ouvir, a app descarrega a gravação para o telemóvel** (com o teu login) e depois toca. Num ficheiro comprimido de 1 hora são cerca de 30 MB. As últimas 4 gravações ficam guardadas enquanto a app estiver aberta.
@@ -74,6 +74,56 @@ Para a ter no ecrã principal:
 - **Gravações muito longas** (mais de 1h30): a compressão precisa de bastante memória e no telemóvel pode falhar. Se acontecer, faz esse envio no computador (abrindo a app no browser) ou escolhe "Original".
 - Deixa o ecrã ligado enquanto envia.
 
+## Várias bandas
+
+- Toca no **nome da banda no topo** para ver as tuas bandas, trocar de banda, mudar o nome da que está aberta ou criar uma nova.
+- Cada banda é uma pasta principal à parte no teu Drive, com os seus ensaios, o seu **link da banda** e os seus **Apagados**. A pasta dos **Originais** é comum a todas.
+- Mudar o nome da banda também muda o nome da pasta no Drive, mas o link da banda continua o mesmo.
+- Quem recebe links de várias bandas vê-as todas no mesmo sítio: no modo banda, tocar no nome no topo mostra as bandas já abertas naquele telemóvel.
+- Para apagar uma banda inteira, por agora, apaga a pasta dela no Google Drive.
+
+## Abrir a app a outras bandas (uma vez só, cerca de 20 minutos)
+
+Até aqui a app estava em modo de **Teste** na Google, que só deixa entrar os emails da lista de utilizadores de teste. Para qualquer pessoa poder entrar com a sua conta Google e criar a sua banda, há três passos.
+
+### A. Política de privacidade (já está na app)
+
+A política está em <https://silvinohenriques.github.io/Soundbite/privacidade.html> e tem ligação no ecrã de entrada. Falta só o **email de contacto**: substitui `[EMAIL DE CONTACTO]` em `privacidade.html` (ou diz ao Claude qual usar).
+
+### B. Registo de utilizadores com o Firebase (gratuito)
+
+O Firebase Authentication guarda a lista de quem entrou na app: email, data de inscrição e data do último acesso. O plano gratuito (Spark) chega bem: não precisa de cartão.
+
+1. Vai a <https://console.firebase.google.com/> com a mesma conta Google da Google Cloud.
+2. **Criar um projeto** e, no primeiro passo, escolhe **adicionar o Firebase a um projeto Google Cloud existente** (*Add Firebase to Google Cloud project*): escolhe o projeto **Soundbite** onde está o ID de cliente OAuth. É importante ser o mesmo projeto, para o Firebase aceitar o login que a app já faz.
+3. Desliga o **Google Analytics** (não é preciso) e conclui.
+4. No menu da esquerda: **Criação (Build) > Authentication > Começar**.
+5. Separador **Método de início de sessão** > **Google** > **Ativar**. Escolhe o teu email como email de suporte e guarda.
+6. Separador **Definições > Domínios autorizados** > **Adicionar domínio**: `silvinohenriques.github.io`.
+7. Na roda dentada ao lado de *Visão geral do projeto* > **Definições do projeto** > **Geral** > em *As tuas apps* carrega no ícone **Web** (`</>`). Nome: Soundbite. **Não** ligues o Firebase Hosting. Carrega em **Registar app**.
+8. Aparece um bloco de código com `apiKey: "AIza…"`. Envia esse valor ao Claude (ou põe-no em `config.js`, em `firebaseApiKey`).
+9. (Recomendado) Na Google Cloud, em **APIs e serviços > Credenciais**, abre a chave *Browser key (auto created by Firebase)* e restringe-a a **Referenciadores HTTP** `https://silvinohenriques.github.io/*`.
+
+**Ver quem usa:** Firebase > **Authentication > Utilizadores**. Cada linha tem o email, a data de criação (inscrição) e a do último início de sessão.
+
+Se o registo não aparecer depois de entrares na app: em **Authentication > Método de início de sessão > Google**, abre *Configuração do SDK da Web* e cola o ID de cliente OAuth (o de `config.js`) em **Lista de IDs de cliente de projetos externos**.
+
+### C. Publicar a app na Google (sair do modo Teste)
+
+Na Google Cloud, projeto Soundbite, **Google Auth Platform** (ou *APIs e serviços > Ecrã de consentimento OAuth*):
+
+1. **Marca (Branding)**:
+   - Nome da app: Soundbite. Email de apoio ao utilizador: o teu.
+   - Página inicial da aplicação: `https://silvinohenriques.github.io/Soundbite/`
+   - Link da política de privacidade: `https://silvinohenriques.github.io/Soundbite/privacidade.html`
+   - Domínios autorizados: `silvinohenriques.github.io`. Se a Google pedir para provar que o domínio é teu, segue a ligação para a Search Console, escolhe **Prefixo do URL** com `https://silvinohenriques.github.io/` e o método **Ficheiro HTML**: envia esse ficheiro ao Claude para o pôr no repositório.
+   - **Não** carregues logótipo: isso obriga a uma verificação da Google que demora dias.
+2. **Público (Audience)** > **Publicar app** > confirmar. O estado passa de *Teste* para *Em produção*.
+
+A app só pede permissões "não sensíveis" (`drive.file` e email), por isso não precisa da verificação da Google: qualquer pessoa pode entrar logo. Pode continuar a aparecer o aviso "a Google não verificou esta app" até a marca ser verificada; basta carregar em **Continuar**.
+
+**Limites:** a chave da API e o login da Google são gratuitos para este uso. O Firebase Authentication gratuito permite até 50 000 utilizadores ativos por mês.
+
 ## Limitações desta versão de teste
 
 - **A sessão Google dura cerca de 1 hora.** Depois disso a app volta a pedir "Entrar com Google" (é só um toque).
@@ -114,6 +164,7 @@ Com estas restrições a chave só funciona a partir da app e só para ler o Dri
 
 - `index.html`, `styles.css`, `app.js`: a app.
 - `config.js`: as tuas definições.
+- `privacidade.html`: a política de privacidade.
 - `encoder-worker.js` e `vendor/lame.min.js`: compressão para MP3 (lamejs, licença LGPL, ver `vendor/LAMEJS-LICENSE.txt`).
 - `sw.js`, `manifest.webmanifest`, `icons/`: o que permite instalar a app no ecrã principal.
 - `tools/build-demo.py`: gera a versão de demonstração num único ficheiro (não é preciso para a app real).

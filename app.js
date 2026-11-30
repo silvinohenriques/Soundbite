@@ -25,9 +25,35 @@
   const MODE = LISTEN_ID ? 'listen' : BAND_FOLDER ? 'band' : 'owner';
   const READONLY = MODE !== 'owner';
   const DEMO = !!window.SOUNDBITE_FORCE_DEMO || params.has('demo') || (!READONLY && !CFG.googleClientId);
-  let folderId = READONLY ? BAND_FOLDER : (store.get('folderId') || '');
-  // Nome da banda: guardado na pasta principal do Drive (appProperties) e em cache no telemóvel.
-  const bandName = () => store.get(READONLY ? 'bandNamePublic' : 'bandName') || CFG.bandName || 'Soundbite';
+  // Várias bandas: cada banda é uma pasta principal no Drive (appProperties soundbite=root, bandName=<nome>).
+  // folderId é a banda que está aberta. A lista fica em cache no telemóvel para o seletor abrir logo.
+  const readJSON = (k, d) => { try { return JSON.parse(store.get(k) || 'null') || d; } catch (e) { return d; } };
+  let folderId = READONLY ? BAND_FOLDER : DEMO ? 'demo-1' : (store.get('folderId') || '');
+  let bands = DEMO && !READONLY ? [{ id: 'demo-1', name: CFG.bandName || 'A nossa banda' }] : readJSON('bands', []);
+  // No modo banda (sem login) guarda os links da banda já abertos neste telemóvel, para trocar entre eles.
+  let bandLinks = readJSON('bandLinks', []);
+  if (MODE === 'band' && !bandLinks.some((b) => b.id === BAND_FOLDER)) { bandLinks.unshift({ id: BAND_FOLDER, name: '' }); store.set('bandLinks', JSON.stringify(bandLinks)); }
+  const DEFAULT_BAND = CFG.bandName || 'A minha banda';
+  function bandName() {
+    if (MODE === 'listen') return store.get('bandNamePublic') || 'Soundbite';
+    const list = READONLY ? bandLinks : bands;
+    const b = list.find((x) => x.id === folderId);
+    if (b && b.name) return b.name;
+    if (READONLY) return store.get('bandNamePublic') || 'Soundbite';
+    return folderId ? (store.get('bandName') || DEFAULT_BAND) : 'Soundbite';
+  }
+  function rememberBandName(id, name) {
+    if (!name) return;
+    if (READONLY) {
+      store.set('bandNamePublic', name);
+      const b = bandLinks.find((x) => x.id === id);
+      if (b && b.name !== name) { b.name = name; store.set('bandLinks', JSON.stringify(bandLinks)); }
+      return;
+    }
+    const b = bands.find((x) => x.id === id);
+    if (b) b.name = name; else bands.push({ id, name });
+    if (!DEMO) store.set('bands', JSON.stringify(bands));
+  }
   // Endereço base da app, para montar os links de partilha.
   const APP_URL = location.origin + location.pathname.replace(/index\.html$/, '');
   const bandLink = (id) => `${APP_URL}?banda=${encodeURIComponent(id)}`;
@@ -86,6 +112,7 @@
 
   // ---------- Estado ----------
   // needLogin: falta entrar com Google; noFolder: ainda não existe a pasta de ensaios.
+  const demoBands = {}; // modo demo: ensaios de cada banda, em memória
   const S = { view: store.get('view') === 'songs' ? 'songs' : 'reh', openSongs: new Set(), rehearsals: [], open: new Set(), loading: true, current: null, needLogin: false, noFolder: false };
 
   // ---------- Google Drive ----------
@@ -111,15 +138,22 @@
   }
 
   // Procura a pasta da app no Drive (útil se a app foi aberta noutro browser ou se os dados do browser foram apagados).
-  function rootProps(f) { const n = f.appProperties && f.appProperties.bandName; if (n) store.set('bandName', n); }
+  // Lê do Drive todas as bandas desta conta (todas as pastas principais criadas pela app) e escolhe a que estava aberta.
   async function findRootFolder() {
-    if (folderId) {
-      try { const f = await driveGet('/files/' + folderId, { fields: 'id,trashed,appProperties' }); if (!f.trashed) { rootProps(f); return folderId; } } catch (e) { if (e.status === 401) throw e; }
-    }
-    const r = await driveGet('/files', { q: `mimeType = '${FOLDER}' and appProperties has { key='soundbite' and value='root' } and trashed = false`, fields: 'files(id,appProperties)', pageSize: '1' });
-    folderId = r.files[0] ? r.files[0].id : '';
-    if (r.files[0]) rootProps(r.files[0]);
+    if (DEMO) return folderId;
+    const r = await driveGet('/files', { q: `mimeType = '${FOLDER}' and appProperties has { key='soundbite' and value='root' } and trashed = false`,
+      fields: 'files(id,name,createdTime,appProperties)', orderBy: 'createdTime', pageSize: '100' });
+    bands = r.files.map((f) => ({ id: f.id, name: (f.appProperties && f.appProperties.bandName) || (bands.find((b) => b.id === f.id) || {}).name || (r.files.length === 1 && store.get('bandName')) || DEFAULT_BAND }));
+    bands.sort((a, b) => a.name.localeCompare(b.name, 'pt', { sensitivity: 'base' }));
+    store.set('bands', JSON.stringify(bands));
+    // Pastas antigas (de antes de haver várias bandas) podem não ter o nome guardado no Drive: guarda-o agora, uma vez.
+    r.files.filter((f) => !(f.appProperties && f.appProperties.bandName)).forEach((f) => {
+      const name = bands.find((b) => b.id === f.id).name;
+      driveUpdate(f.id, { appProperties: { bandName: name }, properties: { bandName: name } }).catch(() => {});
+    });
+    if (!bands.some((b) => b.id === folderId)) folderId = bands[0] ? bands[0].id : '';
     store.set('folderId', folderId || null);
+    if (folderId) store.set('bandName', bandName());
     return folderId;
   }
 
@@ -161,28 +195,29 @@
   }
   async function syncIndex(force) {
     if (DEMO || READONLY || !folderId || !hasToken()) return;
+    const fid = folderId; // se entretanto se trocar de banda, para aqui
     try {
-      if (bandPublic === null || force) bandPublic = await isPublic(folderId);
-      if (!bandPublic) return;
+      if (bandPublic === null || force) bandPublic = await isPublic(fid);
+      if (!bandPublic || fid !== folderId) return;
       const body = JSON.stringify(indexData());
-      if (!force && indexId && store.get('indexSent') === body) return;
+      if (!force && indexId && store.get('indexSent.' + fid) === body) return;
       if (!indexId) {
-        const f = await drivePost('/files?fields=id', { name: 'soundbite-indice.json', mimeType: 'application/json', parents: [folderId],
+        const f = await drivePost('/files?fields=id', { name: 'soundbite-indice.json', mimeType: 'application/json', parents: [fid],
           appProperties: { soundbite: 'index' }, description: 'Lista de ensaios para o link da banda (criado pela app Soundbite).' });
         indexId = f.id;
       }
       const res = await fetch(`${UPLOAD}/${encodeURIComponent(indexId)}?uploadType=media&fields=id`, { method: 'PATCH',
         headers: { Authorization: 'Bearer ' + await token(), 'Content-Type': 'application/json' }, body });
       if (!res.ok) throw await driveError(res);
-      await driveUpdate(folderId, { properties: { index: indexId, bandName: bandName() } });
-      store.set('indexSent', body);
+      await driveUpdate(fid, { properties: { index: indexId, bandName: bandName() } });
+      store.set('indexSent.' + fid, body);
     } catch (e) { /* tenta outra vez da próxima vez que a lista carregar */ }
   }
   async function loadBandIndex(id) {
     const res = await fetch(`${API}/files/${encodeURIComponent(id)}?alt=media&key=${encodeURIComponent(needKey())}`, { cache: 'no-store' });
     if (!res.ok) throw await driveError(res);
     const j = await res.json();
-    if (j.bandName) store.set('bandNamePublic', j.bandName);
+    if (j.bandName) rememberBandName(folderId, j.bandName);
     return (j.rehearsals || []).map((r) => Object.assign({}, r, { tracks: (r.tracks || []).map((t) => Object.assign({}, t)) }));
   }
 
@@ -241,12 +276,28 @@
             const me = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers: { Authorization: 'Bearer ' + accessToken } }).then((x) => x.json());
             userEmail = me.email || ''; store.set('email', userEmail);
           } catch (e) { /* opcional */ }
+          registerUser(accessToken);
           res(accessToken);
         },
         error_callback: (e) => rej(new Error(e && e.type === 'popup_closed' ? 'A janela de login foi fechada.' : 'Não foi possível entrar com Google.'))
       });
       tokenClient.requestAccessToken({ prompt: '', login_hint: userEmail || undefined });
     });
+  }
+  // Registo de utilizadores: entra no Firebase Authentication com o mesmo login Google. O Firebase guarda só o email,
+  // a data de inscrição e a do último acesso, e o dono da app vê a lista na consola do Firebase. Não guarda gravações.
+  // Uma vez por dia e por conta, em segundo plano; se falhar, a app funciona na mesma.
+  async function registerUser(at) {
+    if (DEMO || !CFG.firebaseApiKey || !at) return;
+    const k = 'registered.' + (userEmail || 'conta');
+    if (store.get(k) === todayISO()) return;
+    try {
+      const res = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=' + encodeURIComponent(CFG.firebaseApiKey), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ postBody: 'access_token=' + encodeURIComponent(at) + '&providerId=google.com', requestUri: location.origin, returnSecureToken: true })
+      });
+      if (res.ok) store.set(k, todayISO()); else console.warn('Soundbite: registo no Firebase falhou', res.status, await res.text().catch(() => ''));
+    } catch (e) { console.warn('Soundbite: registo no Firebase falhou', e); }
   }
   async function token() {
     if (hasToken()) return accessToken;
@@ -266,9 +317,9 @@
     if (!res.ok) throw await driveError(res);
     return res.json();
   }
-  async function createRootFolder() {
-    const f = await drivePost('/files?fields=id', { name: 'Soundbite – Ensaios', mimeType: FOLDER,
-      appProperties: { soundbite: 'root' }, description: 'Gravações de ensaio (criado pela app Soundbite).' });
+  async function createRootFolder(name) {
+    const f = await drivePost('/files?fields=id', { name: `Soundbite – ${name}`, mimeType: FOLDER,
+      appProperties: { soundbite: 'root', bandName: name }, properties: { bandName: name }, description: `Gravações de ensaio de ${name} (criado pela app Soundbite).` });
     return f.id;
   }
 
@@ -360,16 +411,18 @@
   }
 
   // ---------- Lista ----------
+  let loadSeq = 0;
   async function load() {
+    const seq = ++loadSeq; // ao trocar de banda a meio, só conta o último carregamento
     S.loading = true; render();
     showError('');
     try {
-      if (DEMO) S.rehearsals = S.rehearsals.length ? S.rehearsals : demoData();
+      if (DEMO) S.rehearsals = demoBands[folderId] || (demoBands[folderId] = folderId === 'demo-1' ? demoData() : []);
       else if (READONLY) {
         const f = await driveGet('/files/' + folderId, { fields: 'id,trashed,properties,appProperties' });
         if (f.trashed) { const e = new Error('gone'); e.status = 404; throw e; }
         const n = (f.properties && f.properties.bandName) || (f.appProperties && f.appProperties.bandName);
-        if (n) store.set('bandNamePublic', n);
+        if (n) rememberBandName(folderId, n);
         const ix = f.properties && f.properties.index;
         S.rehearsals = ix ? await loadBandIndex(ix) : await loadFromDrive();
       }
@@ -378,13 +431,16 @@
         S.needLogin = false;
         await findRootFolder();
         S.noFolder = !folderId;
-        S.rehearsals = folderId ? await loadFromDrive() : [];
+        const list = folderId ? await loadFromDrive() : [];
+        if (seq !== loadSeq) return;
+        S.rehearsals = list;
         syncIndex();
         refreshTrashInfo();
       }
       S.rehearsals.sort((a, b) => b.date.localeCompare(a.date) || a.title.localeCompare(b.title));
       if (!S.open.size && S.rehearsals[0]) S.open.add(S.rehearsals[0].id);
     } catch (e) {
+      if (seq !== loadSeq) return;
       if (READONLY && (e.status === 404 || e.status === 403) && !e.noKey) showError('Este link da banda já não funciona (a partilha foi desligada ou a pasta mudou). Pede um link novo a quem to enviou.');
       else if (e.status === 401 && !READONLY) { clearSession(); S.needLogin = true; S.rehearsals = []; }
       else showError(e.message);
@@ -454,7 +510,8 @@
     $('#demo-banner').hidden = !DEMO;
     $('#btn-upload').hidden = READONLY || (!DEMO && (S.needLogin || S.noFolder));
     $('#btn-share').hidden = READONLY || (!DEMO && (S.needLogin || S.noFolder));
-    $('#band-btn').disabled = READONLY;
+    $('#band-btn').disabled = !DEMO && !READONLY && (S.needLogin || !bands.length);
+    $('#band-btn').title = READONLY ? 'Trocar de banda' : 'Trocar de banda ou mudar o nome';
     renderTrashLink();
     const list = $('#list');
     $('#tabs').hidden = true;
@@ -465,11 +522,12 @@
     if (S.loading && !S.rehearsals.length) { list.innerHTML = '<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>'; return; }
     if (!DEMO && S.needLogin) {
       list.innerHTML = `<div class="empty"><h2>Entra com a tua conta Google</h2><p>As gravações estão numa pasta privada do teu Google Drive.</p><p><button class="btn primary" data-action="login">Entrar com Google</button></p>
+        <p class="legal muted">Ao entrar, o teu email fica registado como utilizador da Soundbite. <a href="privacidade.html">Política de privacidade</a></p>
         <form class="join" id="join-form"><p>Fazes parte da banda? Abre o link que te enviaram, ou cola-o aqui:</p><div><input id="join-link" type="url" placeholder="https://…?banda=…" autocomplete="off"><button class="btn" type="submit">Abrir</button></div></form></div>`;
       return;
     }
     if (!DEMO && S.noFolder) {
-      list.innerHTML = `<div class="empty"><h2>Ainda não há pasta de ensaios</h2><p>A app cria no teu Drive uma pasta privada chamada “Soundbite – Ensaios”.</p><p><button class="btn primary" data-action="create">Criar a pasta</button></p></div>`;
+      list.innerHTML = `<div class="empty"><h2>Ainda não tens nenhuma banda</h2><p>A app cria no teu Drive uma pasta privada para os ensaios da banda. Mais tarde podes juntar outras bandas.</p><p><button class="btn primary" data-action="create">Criar a primeira banda</button></p></div>`;
       return;
     }
     if (!S.rehearsals.length) {
@@ -641,9 +699,7 @@
     if (e.target.id !== 'join-form') return;
     e.preventDefault();
     const v = $('#join-link').value.trim();
-    let id = '';
-    try { id = new URL(v).searchParams.get('banda') || ''; } catch (err) { /* não é um endereço */ }
-    if (!id && /^[\w-]{20,}$/.test(v)) id = v;
+    const id = bandIdFrom(v);
     if (!id) { toast('Esse não parece um link da banda.'); return; }
     location.href = bandLink(id);
   });
@@ -844,7 +900,7 @@
     return delFolderId;
   }
   async function listDeleted() {
-    if (DEMO) return demoDeleted.map((x) => x.item);
+    if (DEMO) return demoDeleted.filter((x) => x.band === folderId).map((x) => x.item);
     const id = await deletedFolder(false);
     if (!id) return [];
     const out = []; let pageToken = '';
@@ -854,7 +910,8 @@
       const r = await driveGet('/files', q);
       out.push(...r.files); pageToken = r.nextPageToken;
     } while (pageToken);
-    return out.filter(isAudio).map((f) => {
+    // Cada banda vê só as suas (as apagadas antes de haver várias bandas aparecem em todas).
+    return out.filter((f) => isAudio(f) && (!(f.appProperties && f.appProperties.delBand) || f.appProperties.delBand === folderId)).map((f) => {
       const ap = f.appProperties || {};
       return Object.assign(toTrack(f), { delAt: ap.delAt || f.createdTime, delFrom: ap.delFrom || '', delDate: ap.delDate || '', delTitle: ap.delTitle || '', delLoose: ap.delLoose === '1', delPublic: ap.delPublic === '1' });
     }).sort((a, b) => b.delAt.localeCompare(a.delAt));
@@ -881,10 +938,10 @@
       // Se a gravação tinha um link "ouve isto", desliga-o (e volta a ligá-lo se for recuperada).
       let pub = false;
       try { pub = await isPublic(t.id); if (pub) await setPublic(t.id, false); } catch (e) { if (e.status === 401) throw e; }
-      await driveUpdate(t.id, { appProperties: { delFrom: from, delAt: new Date().toISOString(), delDate: r.date, delTitle: r.title, delLoose: r.loose ? '1' : '0', delPublic: pub ? '1' : '0' } },
+      await driveUpdate(t.id, { appProperties: { delFrom: from, delAt: new Date().toISOString(), delDate: r.date, delTitle: r.title, delLoose: r.loose ? '1' : '0', delPublic: pub ? '1' : '0', delBand: folderId } },
         { addParents: dest, removeParents: from });
     } else {
-      demoDeleted.push({ item: Object.assign({}, t, { delAt: new Date().toISOString(), delFrom: r.id, delDate: r.date, delTitle: r.title, delLoose: !!r.loose }), t });
+      demoDeleted.push({ band: folderId, item: Object.assign({}, t, { delAt: new Date().toISOString(), delFrom: r.id, delDate: r.date, delTitle: r.title, delLoose: !!r.loose }), t });
     }
     r.tracks.splice(r.tracks.indexOf(t), 1);
     if (!r.tracks.length) S.rehearsals.splice(S.rehearsals.indexOf(r), 1);
@@ -920,7 +977,7 @@
       }
     }
     if (!target) target = folderId;
-    const clear = { delFrom: null, delAt: null, delDate: null, delTitle: null, delLoose: null, delPublic: null };
+    const clear = { delFrom: null, delAt: null, delDate: null, delTitle: null, delLoose: null, delPublic: null, delBand: null };
     await driveUpdate(d.id, { appProperties: clear }, { addParents: target, removeParents: await deletedFolder(false) });
     if (d.delPublic) await setPublic(d.id, true).catch(() => {});
     await load();
@@ -929,7 +986,7 @@
   }
 
   async function emptyDeleted() {
-    if (DEMO) { demoDeleted.length = 0; return; }
+    if (DEMO) { for (let i = demoDeleted.length - 1; i >= 0; i--) if (demoDeleted[i].band === folderId) demoDeleted.splice(i, 1); return; }
     const list = await listDeleted();
     const ids = new Set(list.map((t) => t.id));
     const auth = async () => ({ Authorization: 'Bearer ' + await token() });
@@ -1130,25 +1187,61 @@
     }
   });
 
-  // ---------- Nome da banda ----------
+  // ---------- Bandas: trocar, mudar o nome, criar ----------
+  // O nome da banda no topo abre esta folha. Cada banda tem a sua pasta no Drive, os seus ensaios e o seu link da banda.
   const bandDlg = $('#band');
-  $('#band-btn').addEventListener('click', () => {
+  function renderBands() {
+    const list = READONLY ? bandLinks : bands;
+    $('#band-h').textContent = READONLY ? 'Bandas neste telemóvel' : 'As tuas bandas';
+    $('#band-list').innerHTML = list.map((b) => {
+      const cur = b.id === folderId;
+      return `<li><button type="button" class="band-row${cur ? ' current' : ''}" data-band="${esc(b.id)}" aria-current="${cur}">
+        <span class="band-dot" aria-hidden="true"></span><span class="band-row-name">${esc(b.name || (cur ? bandName() : 'Banda'))}</span>${cur ? '<span class="muted">aberta</span>' : ''}</button></li>`;
+    }).join('');
+    $('#band-form').hidden = READONLY;
+    $('#band-new-form').hidden = READONLY;
+    $('#band-join').hidden = !READONLY;
+    $('#band-owner').hidden = !READONLY;
     $('#band-input').value = bandName();
+  }
+  $('#band-btn').addEventListener('click', () => {
     $('#band-status').textContent = '';
-    $('#band-go').disabled = false;
+    $('#band-new-input').value = '';
+    $('#band-go').disabled = false; $('#band-new-go').disabled = false;
+    renderBands();
     bandDlg.showModal();
   });
   $('#band-close').addEventListener('click', () => bandDlg.close());
+
+  function switchBand(id) {
+    if (id === folderId) { bandDlg.close(); return; }
+    if (READONLY) { location.href = bandLink(id); return; }
+    audio.pause(); audio.removeAttribute('src'); S.current = null; $('#player').hidden = true;
+    folderId = id;
+    if (!DEMO) { store.set('folderId', id); store.set('bandName', bandName()); }
+    indexId = ''; bandPublic = null; trashInfo = null;
+    S.rehearsals = []; S.open.clear(); S.openSongs.clear(); S.noFolder = false;
+    bandDlg.close();
+    window.scrollTo(0, 0);
+    load();
+  }
+  $('#band-list').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-band]'); if (b) switchBand(b.dataset.band);
+  });
+
+  const cleanName = (v) => v.replace(/\s+/g, ' ').trim();
   $('#band-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const name = $('#band-input').value.replace(/\s+/g, ' ').trim();
+    const name = cleanName($('#band-input').value);
     if (!name) { $('#band-status').textContent = 'Escreve um nome.'; return; }
     if (name === bandName()) { bandDlg.close(); return; }
     $('#band-go').disabled = true;
     $('#band-status').textContent = 'A guardar…';
     try {
-      if (!DEMO && folderId && hasToken()) await driveUpdate(folderId, { appProperties: { bandName: name }, properties: { bandName: name } });
-      store.set('bandName', name);
+      // O id da pasta não muda, por isso o link da banda continua a ser o mesmo.
+      if (!DEMO && folderId && hasToken()) await driveUpdate(folderId, { name: `Soundbite – ${name}`, appProperties: { bandName: name }, properties: { bandName: name } });
+      rememberBandName(folderId, name);
+      if (!DEMO) store.set('bandName', name);
       bandDlg.close();
       render();
       syncIndex();
@@ -1158,6 +1251,46 @@
       $('#band-status').textContent = err.message;
       $('#band-go').disabled = false;
     }
+  });
+
+  async function newBand(name) {
+    if (DEMO) { const id = 'demo-' + Date.now(); bands.push({ id, name }); return id; }
+    if (!hasToken()) await signIn();
+    const id = await createRootFolder(name);
+    rememberBandName(id, name);
+    return id;
+  }
+  $('#band-new-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = cleanName($('#band-new-input').value);
+    if (!name) { $('#band-status').textContent = 'Escreve o nome da banda nova.'; return; }
+    if (bands.some((b) => b.name.toLowerCase() === name.toLowerCase())) { $('#band-status').textContent = 'Já tens uma banda com esse nome.'; return; }
+    $('#band-new-go').disabled = true;
+    $('#band-status').textContent = 'A criar a banda…';
+    try {
+      const id = await newBand(name);
+      bands.sort((a, b) => a.name.localeCompare(b.name, 'pt', { sensitivity: 'base' }));
+      switchBand(id);
+      toast(`Banda “${name}” criada. Já podes carregar gravações.`);
+    } catch (err) {
+      if (err.status === 401) clearSession();
+      $('#band-status').textContent = err.message;
+      $('#band-new-go').disabled = false;
+    }
+  });
+
+  // Modo banda: abrir outro link da banda (fica na lista deste telemóvel).
+  function bandIdFrom(v) {
+    let id = '';
+    try { id = new URL(v).searchParams.get('banda') || ''; } catch (err) { /* não é um endereço */ }
+    if (!id && /^[\w-]{20,}$/.test(v)) id = v;
+    return id;
+  }
+  $('#band-join').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const id = bandIdFrom($('#band-join-input').value.trim());
+    if (!id) { $('#band-status').textContent = 'Esse não parece um link da banda.'; return; }
+    location.href = bandLink(id);
   });
 
   // ---------- Partilhar ----------
@@ -1602,19 +1735,27 @@
 
   // ---------- Configuração inicial (criar pasta) ----------
   const setupDlg = $('#setup');
-  function openSetup() { loadGis().catch((e) => { $('#setup-status').textContent = e.message; }); setupDlg.showModal(); }
+  function openSetup() {
+    loadGis().catch((e) => { $('#setup-status').textContent = e.message; });
+    if (!$('#setup-name').value) $('#setup-name').value = CFG.bandName || '';
+    setupDlg.showModal();
+  }
   $('#setup-close').addEventListener('click', () => setupDlg.close());
   $('#setup-go').addEventListener('click', async () => {
     const st = $('#setup-status');
     try {
+      const name = cleanName($('#setup-name').value);
+      if (!name) { st.textContent = 'Escreve o nome da banda.'; $('#setup-name').focus(); return; }
       if (!hasToken()) await signIn();
-      st.textContent = 'A criar a pasta…';
-      folderId = (await findRootFolder()) || await createRootFolder();
+      st.textContent = 'A criar a banda…';
+      // Se esta conta já tem bandas (por exemplo noutro telemóvel), usa-as em vez de criar outra.
+      if (!(await findRootFolder())) { folderId = await createRootFolder(name); rememberBandName(folderId, name); }
       store.set('folderId', folderId);
+      store.set('bandName', bandName());
       S.noFolder = false;
       st.textContent = '';
       setupDlg.close();
-      toast('Pasta criada. Já podes carregar gravações.');
+      toast('Banda criada. Já podes carregar gravações.');
       load();
     } catch (e) { st.textContent = e.message; }
   });

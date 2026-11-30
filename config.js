@@ -1,7 +1,7 @@
 // Configuração da app. Ver GUIA.md para saber onde obter o valor.
 // Enquanto googleClientId estiver vazio, a app abre em modo de demonstração.
 window.SOUNDBITE_CONFIG = {
-  // Nome que aparece no topo da app.
+  // Nome sugerido para a primeira banda (cada pessoa escolhe o nome da sua banda na própria app).
   bandName: "A nossa banda",
 
   // ID de cliente OAuth (tipo "Aplicação Web") criado na Google Cloud.
@@ -9,5 +9,9 @@ window.SOUNDBITE_CONFIG = {
 
   // Chave da API (do mesmo projeto Google Cloud), só para os links da banda e "ouve isto", que abrem sem login.
   // Restringe-a a https://silvinohenriques.github.io/* e à Google Drive API (ver GUIA.md).
-  googleApiKey: "AIzaSyBzJTJUgIn5yuHTTQ7fMPYyZo_OtkWW3ok"
+  googleApiKey: "AIzaSyBzJTJUgIn5yuHTTQ7fMPYyZo_OtkWW3ok",
+
+  // Chave da API web do Firebase (projeto Firebase ligado ao mesmo projeto Google Cloud), para o registo de utilizadores.
+  // Vazia = sem registo. Ver GUIA.md, "Abrir a app a outras bandas".
+  firebaseApiKey: ""
 };

@@ -265,3 +265,21 @@ body.listen-mode { padding-bottom: 0; }
 .tr-main strong { display: block; font-weight: 600; overflow-wrap: anywhere; }
 .tr-main span { font-size: .8rem; }
 .tr-empty-msg { text-align: center; padding: 18px 0; }
+
+/* Bandas */
+.band-list { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 6px; }
+.band-row { width: 100%; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: 600 1rem/1.2 var(--f-body); text-align: left; cursor: pointer; }
+.band-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.band-row .muted { font-weight: 400; font-size: .82rem; }
+.band-dot { width: 10px; height: 10px; flex: none; border-radius: 50%; border: 2px solid var(--line); }
+.band-row.current { border-color: var(--accent); background: var(--accent-soft); }
+.band-row.current .band-dot { border-color: var(--accent); background: var(--accent); }
+.band-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.band-sub { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 8px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.band-sub[hidden] { display: none; }
+.band-sub .btn { min-height: 44px; }
+.band-sub .cp-note { grid-column: 1 / -1; margin: 0; }
+#band-status:not(:empty) { margin-top: 12px; }
+.legal { font-size: .8rem; margin-top: 14px; }
+.legal a { color: inherit; }
+#band-owner a { color: var(--accent); }
