@@ -342,3 +342,6 @@ body.listen-mode { padding-bottom: 0; }
 .cm-row textarea { flex: 1; min-width: 0; min-height: 44px; max-height: 30vh; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: 1rem; resize: vertical; }
 .cm-row .btn { min-height: 44px; }
 .cm-form .cp-note:empty { display: none; }
+.mb-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.mb-item:last-child { border-bottom: 0; }
+.mb-email { overflow-wrap: anywhere; min-width: 0; }

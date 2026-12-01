@@ -4,7 +4,7 @@ A Soundbite é uma app web para ouvir e organizar as gravações dos ensaios. Ne
 
 ## Como funciona
 
-- **As gravações ficam no teu Google Drive**, numa pasta privada por banda (*Soundbite – Nome da banda*) que a própria app cria. Uma conta pode ter várias bandas: toca no nome da banda no topo para trocar, mudar o nome ou criar outra. Ninguém mais a vê até criares um link de partilha (ver *Partilhar com a banda e com amigos*).
+- **As gravações ficam no teu Google Drive**, numa pasta privada por banda (*Soundbite – Nome da banda*) que a própria app cria. Uma conta pode ter várias bandas: toca no nome da banda no topo para trocar, mudar o nome ou criar outra. Ninguém mais a vê até adicionares membros ou criares um link "ouve isto" (ver *Partilhar com a banda e com amigos*).
 - **Cada ensaio é uma subpasta com a data**, por exemplo `2026-11-20 · Ensaio`. A app mostra os ensaios por mês, do mais recente para o mais antigo.
 - **Entras com a tua conta Google.** A app só tem acesso à pasta que ela criou e ao que lá carregaste pela app, não ao resto do teu Drive.
 - **Para ouvir, a app descarrega a gravação para o telemóvel** (com o teu login) e depois toca. Num ficheiro comprimido de 1 hora são cerca de 30 MB. As últimas 4 gravações ficam guardadas enquanto a app estiver aberta.
@@ -137,21 +137,22 @@ Há três formas de abrir a app:
 
 | Quem | Como entra | O que pode fazer |
 |---|---|---|
-| Tu (dono) | Endereço normal, com login Google | Tudo: carregar, mudar nomes, partilhar |
-| A banda | Link da banda (`…/Soundbite/?banda=…`), sem login | Ouvir e descarregar todos os ensaios. Não muda nomes, não apaga, não carrega |
-| Amigos | Link "ouve isto" (`…/Soundbite/?ouvir=…`), sem login | Ouvir uma só gravação, numa página simples com um botão de play |
+| Tu (dono) | Endereço normal, com login Google | Tudo: carregar, mudar nomes, gerir membros |
+| Membros da banda | Link da banda (`…/Soundbite/?banda=…`), com a conta Google do email que adicionaste | Ouvir, descarregar e comentar todos os ensaios. Não muda nomes, não apaga, não carrega |
+| Amigos | Link "ouve isto" (`…/Soundbite/?ouvir=…`), sem login | Ouvir uma só gravação, numa página simples com um botão de play. Não vê comentários |
 
-**Quem garante as permissões é o próprio Google Drive**: a app partilha a pasta (ou a gravação) como *qualquer pessoa com o link pode ver*. Com esse papel de leitor o Drive recusa qualquer alteração ou upload, mesmo que alguém tente fora da app.
-
-- **Link da banda:** no topo da app, botão com as duas pessoas > **Criar link da banda** > **Enviar link** (abre a partilha do telemóvel, por exemplo para o grupo do WhatsApp). Quem abrir o link fica com a app em modo "só para ouvir"; pode adicioná-la ao ecrã principal como tu.
-- **Ouve isto:** em cada gravação, botão de partilhar (a seta para cima) > **Enviar link**. O amigo vê o nome da gravação, da banda e do ensaio e um botão de play (sem link para o Google Drive). Não vê os outros ensaios.
-- **Desligar:** no mesmo sítio há **Desligar o link**. Quem tinha o link deixa de conseguir ouvir. Enquanto o link da banda estiver ligado, todas as gravações continuam acessíveis a quem o tiver.
-- **Quem tem o link consegue ouvir.** Se o link da banda for parar às mãos erradas, desliga-o. Atenção: voltar a ligá-lo dá o mesmo link de antes.
+- **Membros da banda:** no topo da app, botão com as duas pessoas > escreve o email Google de cada pessoa > **Adicionar**. Depois **Enviar link da banda** (por exemplo para o grupo do WhatsApp). Cada membro abre o link, carrega em **Entrar com Google** uma vez e passa a ver todos os ensaios. Quem não estiver na lista vê "Ainda não tens acesso".
+- **Remover um membro:** no mesmo ecrã, caixote ao lado do email (toca duas vezes). Deixa logo de ver a lista de ensaios e os comentários.
+- **Ouve isto:** em cada gravação, botão de partilhar (a seta para cima) > **Enviar link**. O amigo vê o nome da gravação, da banda e do ensaio e um botão de play. Não vê os outros ensaios. **Desligar este link** corta o acesso.
 - Se num telemóvel abriste o link da banda e queres voltar a entrar como dono, abre `…/Soundbite/?dono`.
+
+**Como funciona por dentro.** A lista de membros, a lista de ensaios que eles veem e os comentários ficam no Firestore do Firebase, e as regras (`firestore.rules`) só deixam entrar o dono e os emails da lista. O som continua a vir do teu Drive. Ao adicionares o primeiro membro, a pasta da banda fica "qualquer pessoa com o link pode ver" (sem isso a app de um membro não consegue tocar as gravações), e é também partilhada com o email de cada membro, que a vê em *Partilhados comigo*. Os endereços das gravações só chegam a quem é membro. Quando removes o último membro, a pasta volta a ser privada.
+
+Limite a ter em conta: quem foi membro e guardou o endereço direto de uma gravação (por exemplo, descarregou-a) continua com essa gravação. Remover tira o acesso à banda na app, não apaga o que a pessoa já tem.
 
 ### Chave da API (uma vez só, cerca de 3 minutos)
 
-Os links da banda e "ouve isto" funcionam sem login, por isso a app precisa de uma chave da API para ler o que está partilhado. Sem a chave, o link "ouve isto" abre o Google Drive em vez da página da app, e o link da banda ainda não funciona.
+O link "ouve isto" funciona sem login e os membros da banda não têm acesso ao teu Drive, por isso a app precisa de uma chave da API para tocar o que está partilhado.
 
 1. Em <https://console.cloud.google.com/>, no mesmo projeto "Soundbite", vai a **APIs e serviços > Credenciais > Criar credenciais > Chave de API**.
 2. Abre a chave criada e em **Restrições da aplicação** escolhe **Sites (referenciadores HTTP)** e adiciona `https://silvinohenriques.github.io/*`.
@@ -178,18 +179,21 @@ Funciona no modo do dono e com o link da banda. Nada é enviado para lado nenhum
 
 Enquanto ouves, toca no balão à direita do leitor. A gravação pára no ponto em que estás e escreves o comentário, que fica marcado nesse segundo (por exemplo "1:35 · Inês · este refrão fica assim"). Na lista, tocar no tempo põe a gravação a tocar a partir daí. Os comentários aparecem também como pontos na barra do leitor, num balão por cima do leitor quando a música passa por eles, e com um contador ao lado de cada gravação.
 
-- **Quem pode comentar:** tu e quem tem o **link da banda**. Quem ouve pelo link da banda não precisa de conta: escreve o nome uma vez e o telemóvel lembra-se. Os amigos do link **"ouve isto"** não veem nem escrevem comentários.
+- **Quem comenta:** tu e os membros da banda, cada um com a sua conta Google. O nome que aparece é pedido uma vez (vem preenchido com o nome da conta).
 - **Apagar:** cada pessoa apaga os seus; tu (dono) apagas qualquer um.
-- **Onde ficam:** no Cloud Firestore do Firebase (o mesmo projeto do registo de utilizadores), não no Drive, porque quem tem o link da banda não pode escrever no teu Drive. Os comentários ficam ligados ao ficheiro do Drive, por isso continuam lá se mudares o nome, passares a gravação para outro ensaio ou a comprimires.
+- Os comentários ficam ligados ao ficheiro do Drive, por isso continuam lá se mudares o nome, passares a gravação para outro ensaio ou a comprimires.
 
-### Ligar os comentários (uma vez só, cerca de 5 minutos)
+## Banda e comentários: preparar o Firebase (uma vez só, cerca de 5 minutos)
 
-1. <https://console.firebase.google.com/> > projeto **Soundbite** > **Compilação > Firestore Database** > **Criar base de dados**. Escolhe a localização `eur3 (europe-west)` (ou outra na Europa) e o **modo de produção**. Carrega em **Criar**.
-2. No separador **Regras**, apaga o que lá está, cola o conteúdo do ficheiro `firestore.rules` deste repositório e carrega em **Publicar**.
-3. **Authentication > Método de início de sessão > Adicionar novo fornecedor > Anónimo** > ligar > **Guardar**. É isto que deixa a banda comentar sem conta. Em *Utilizadores* vão aparecer linhas "(anónimo)": é uma por telemóvel da banda que já comentou.
-4. Se restringiste a chave *Browser key (auto created by Firebase)* a APIs específicas, junta **Cloud Firestore API** à lista.
+Os membros e os comentários precisam de uma base de dados Cloud Firestore no mesmo projeto Firebase do registo de utilizadores. O plano gratuito chega bem (50 000 leituras e 20 000 escritas por dia).
 
-Até isto estar feito, a app mostra "Os comentários ainda não estão ligados" e tudo o resto funciona como antes. O plano gratuito chega bem (50 000 leituras e 20 000 escritas por dia).
+1. <https://console.firebase.google.com/> > projeto **Soundbite** > **Compilação > Firestore Database** > **Criar base de dados**. Localização `eur3 (europe-west)` (não se pode mudar depois), **modo de produção** > **Criar**.
+2. Separador **Regras**: apaga o que lá está, cola o conteúdo do ficheiro `firestore.rules` deste repositório e carrega em **Publicar**.
+3. **Authentication > Método de início de sessão**: confirma que o **Google** está ligado (já estava, para o registo). O **Anónimo** não é preciso: se o ligaste, desliga-o.
+4. Se restringiste a chave *Browser key (auto created by Firebase)* a uma lista de APIs, junta **Cloud Firestore API** à lista.
+5. Abre a app como dono uma vez: ela regista a banda e a lista de ensaios no Firestore. Depois adiciona os membros.
+
+Até isto estar feito, a app diz que falta preparar o Firebase e o resto funciona como antes. Atenção: o link da banda antigo (sem login) deixa de funcionar com esta versão; os membros passam a entrar com a conta Google.
 
 ## Ficheiros
 
