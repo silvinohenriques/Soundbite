@@ -40,6 +40,8 @@
   <symbol id="i-drive" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6M12 18v-6m0 6-2.5-2.5M12 18l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><rect x="5" y="2.5" width="14" height="19" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 10v4m3-6v8m3-5v2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="9.5" r="1.8" fill="currentColor"/><path d="m4 18 5-5 3.5 3.5L15 14l5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 </svg>
 
@@ -105,6 +107,7 @@
         <span id="pl-dur" class="num">0:00</span>
       </div>
     </div>
+    <button id="pl-clip" class="icon-btn" title="Partilhar um excerto nas redes sociais" aria-label="Partilhar um excerto nas redes sociais"><svg><use href="#i-clip"/></svg></button>
   </div>
 </div>
 
@@ -256,6 +259,51 @@
   </div>
 </dialog>
 
+<!-- Excerto para redes sociais: imagem estilo "story" com nome da gravação, ensaio, data e banda, e um vídeo com o som. -->
+<dialog id="clip" class="sheet clip-sheet" aria-labelledby="cl-h">
+  <div class="sheet-head">
+    <h2 id="cl-h">Partilhar excerto</h2>
+    <button id="cl-close" type="button" class="icon-btn" aria-label="Fechar">✕</button>
+  </div>
+  <div class="sheet-body">
+    <div class="cl-stage"><canvas id="cl-canvas" width="1080" height="1920" aria-label="Pré-visualização do excerto"></canvas></div>
+    <div class="cl-seg" role="radiogroup" aria-label="Formato">
+      <button type="button" role="radio" data-fmt="story" aria-checked="true">Story 9:16</button>
+      <button type="button" role="radio" data-fmt="square" aria-checked="false">Quadrado 1:1</button>
+    </div>
+    <div class="cl-row">
+      <div class="cl-label"><span>Começa em</span><strong id="cl-start-l" class="num">0:00</strong></div>
+      <input id="cl-start" type="range" min="0" max="0" step="1" value="0" aria-label="Início do excerto">
+    </div>
+    <div class="cl-row cl-inline">
+      <div class="cl-seg small" role="radiogroup" aria-label="Duração">
+        <button type="button" role="radio" data-len="15" aria-checked="false">15 s</button>
+        <button type="button" role="radio" data-len="30" aria-checked="true">30 s</button>
+        <button type="button" role="radio" data-len="60" aria-checked="false">60 s</button>
+      </div>
+      <button id="cl-listen" type="button" class="btn"><svg><use href="#i-play"/></svg><span>Ouvir</span></button>
+    </div>
+    <div class="cl-row cl-inline">
+      <label class="btn cl-photo"><svg><use href="#i-image"/></svg><span id="cl-photo-l">Fotografia de fundo</span><input id="cl-photo" type="file" accept="image/*" hidden></label>
+      <button id="cl-nophoto" type="button" class="btn small" hidden>Tirar foto</button>
+    </div>
+    <details class="cl-texts">
+      <summary>Mudar os textos</summary>
+      <label>Gravação<input id="cl-t-title" type="text" maxlength="80"></label>
+      <label>Banda<input id="cl-t-band" type="text" maxlength="60"></label>
+      <label>Ensaio<input id="cl-t-reh" type="text" maxlength="60"></label>
+      <label>Data<input id="cl-t-date" type="text" maxlength="30"></label>
+    </details>
+    <p id="cl-status" class="cp-note" aria-live="polite"></p>
+  </div>
+  <div class="sheet-foot cl-foot">
+    <button id="cl-image" type="button" class="btn">Só imagem</button>
+    <button id="cl-make" type="button" class="btn primary">Criar vídeo</button>
+    <button id="cl-share" type="button" class="btn primary" hidden><svg><use href="#i-share"/></svg>Partilhar</button>
+    <a id="cl-save" class="btn" hidden>Guardar</a>
+  </div>
+</dialog>
+
 <dialog id="trash" class="sheet" aria-labelledby="tr-h">
   <div class="sheet-head">
     <h2 id="tr-h">Apagados</h2>
@@ -274,6 +322,6 @@
 <div id="toast" class="toast" role="status" hidden></div>
 
 <script src="config.js?v=7"></script>
-<script src="app.js?v=8"></script>
+<script src="app.js?v=9"></script>
 </body>
 </html>

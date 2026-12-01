@@ -160,6 +160,20 @@ Os links da banda e "ouve isto" funcionam sem login, por isso a app precisa de u
 
 Com estas restrições a chave só funciona a partir da app e só para ler o Drive, por isso não faz mal ficar visível no código.
 
+## Partilhar um excerto nas redes sociais
+
+Enquanto ouves uma gravação, toca no botão com o retângulo e as barras, à direita do leitor em baixo.
+
+1. O excerto começa onde ias a ouvir. Ajusta o início na barra e escolhe 15, 30 ou 60 segundos. **Ouvir** toca só esse bocado.
+2. Escolhe o formato: **Story 9:16** (stories do Instagram, estado do WhatsApp) ou **Quadrado 1:1** (publicação normal).
+3. Opcional: **Fotografia de fundo** (da galeria ou tirada na hora). Em **Mudar os textos** podes mudar o nome da gravação, da banda, do ensaio e a data.
+4. **Criar vídeo** grava o vídeo no próprio telemóvel, em tempo real: um excerto de 30 segundos demora 30 segundos. Deixa a app aberta enquanto grava. As barras do vídeo são o som verdadeiro do excerto.
+5. **Partilhar** abre o menu do telemóvel para escolheres Instagram, WhatsApp, etc. **Guardar** descarrega o ficheiro.
+
+**Só imagem** faz uma imagem parada com os mesmos textos, sem som. Funciona em qualquer telemóvel.
+
+Funciona no modo do dono e com o link da banda. Nada é enviado para lado nenhum até carregares em Partilhar.
+
 ## Ficheiros
 
 - `index.html`, `styles.css`, `app.js`: a app.

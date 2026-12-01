@@ -1396,6 +1396,348 @@
   });
   $('#btn-share').addEventListener('click', openBandShare);
 
+  // ---------- Excerto para redes sociais ----------
+  // Cartão estilo "story" (nome da gravação, banda, ensaio, data e a forma de onda do excerto), com foto de fundo opcional.
+  // O vídeo é gravado no próprio telemóvel em tempo real: o excerto toca, a imagem anima-se ao som e o
+  // MediaRecorder junta as duas coisas num MP4 (ou WebM, se o browser não souber fazer MP4). Nada sai do telemóvel
+  // até se carregar em Partilhar, que abre o menu de partilha do sistema (Instagram, WhatsApp, etc.).
+  const clDlg = $('#clip');
+  const clCanvas = $('#cl-canvas');
+  const CL = { t: null, r: null, fmt: 'story', len: 30, start: 0, dur: 0, photo: null, photoUrl: null, playing: false,
+    recording: false, rec: null, out: null, outUrl: null, src: null, el: null, ac: null, fade: null, an: null, dest: null, wave: null, waveDone: false, seq: 0 };
+  const clLogo = new Image(); clLogo.src = 'icons/icon.svg';
+  const CL_MIMES = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4',
+    'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+  const clMime = () => window.MediaRecorder && MediaRecorder.isTypeSupported ? CL_MIMES.find((m) => MediaRecorder.isTypeSupported(m)) || '' : '';
+  const clText = (id) => $(id).value.trim();
+  const clStatus = (m) => { $('#cl-status').textContent = m || ''; };
+  const slug = (s) => (s || 'excerto').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase().slice(0, 50) || 'excerto';
+
+  // Barras "em repouso" (imagem parada): uma forma de onda inventada mas sempre igual para a mesma gravação.
+  function restLevels(seed, n) {
+    let h = 2166136261; for (const c of String(seed)) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+    const rnd = () => { h = Math.imul(h ^ (h >>> 15), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909); return ((h ^= h >>> 16) >>> 0) / 4294967296; };
+    const out = []; let v = 0.5;
+    for (let i = 0; i < n; i++) { v = v * 0.55 + rnd() * 0.45; out.push(0.18 + 0.82 * v * (0.55 + 0.45 * Math.sin((i / n) * Math.PI))); }
+    return out;
+  }
+  const CL_BARS = 44;
+
+  function fitText(ctx, text, maxW) {
+    if (ctx.measureText(text).width <= maxW) return text;
+    let s = text; while (s.length > 1 && ctx.measureText(s + '…').width > maxW) s = s.slice(0, -1);
+    return s.trimEnd() + '…';
+  }
+  function wrapText(ctx, text, maxW, maxLines) {
+    const words = text.split(/\s+/).filter(Boolean); const lines = []; let line = '';
+    for (let i = 0; i < words.length; i++) {
+      const tryL = line ? line + ' ' + words[i] : words[i];
+      if (ctx.measureText(tryL).width <= maxW || !line) { line = tryL; continue; }
+      lines.push(line); line = words[i];
+      if (lines.length === maxLines - 1) { line = words.slice(i).join(' '); break; }
+    }
+    if (line) lines.push(line);
+    return lines.map((l, i) => i === lines.length - 1 ? fitText(ctx, l, maxW) : l);
+  }
+
+  // Desenha o cartão. p = progresso do excerto (0 a 1) ou null na imagem parada; levels = alturas das barras (0 a 1).
+  function drawClip(p, levels) {
+    const W = 1080, H = CL.fmt === 'story' ? 1920 : 1080;
+    if (clCanvas.height !== H) clCanvas.height = H;
+    const ctx = clCanvas.getContext('2d');
+    const story = CL.fmt === 'story', M = 80;
+    // Fundo: a foto a ocupar tudo, ou um gradiente com as cores da app.
+    if (CL.photo) {
+      const iw = CL.photo.naturalWidth || CL.photo.width, ih = CL.photo.naturalHeight || CL.photo.height;
+      const k = Math.max(W / iw, H / ih), dw = iw * k, dh = ih * k;
+      ctx.drawImage(CL.photo, (W - dw) / 2, (H - dh) / 2, dw, dh);
+      ctx.fillStyle = 'rgba(10,12,18,.22)'; ctx.fillRect(0, 0, W, H);
+    } else {
+      const g = ctx.createLinearGradient(0, 0, W * 0.4, H);
+      g.addColorStop(0, '#3A2410'); g.addColorStop(0.45, '#181B22'); g.addColorStop(1, '#0C0E12');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      const rg = ctx.createRadialGradient(W * 0.85, H * 0.12, 0, W * 0.85, H * 0.12, W * 0.9);
+      rg.addColorStop(0, 'rgba(240,165,58,.35)'); rg.addColorStop(1, 'rgba(240,165,58,0)');
+      ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
+    }
+    // Sombra em cima e em baixo para o texto se ler sobre qualquer foto.
+    const top = ctx.createLinearGradient(0, 0, 0, H * 0.25); top.addColorStop(0, 'rgba(0,0,0,.55)'); top.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = top; ctx.fillRect(0, 0, W, H * 0.25);
+    const bot = ctx.createLinearGradient(0, H * (story ? 0.45 : 0.25), 0, H); bot.addColorStop(0, 'rgba(0,0,0,0)'); bot.addColorStop(1, 'rgba(0,0,0,.82)');
+    ctx.fillStyle = bot; ctx.fillRect(0, 0, W, H);
+
+    ctx.textBaseline = 'alphabetic'; ctx.fillStyle = '#fff';
+    const display = '"Bricolage Grotesque", "Avenir Next", system-ui, sans-serif', body = 'Inter, system-ui, -apple-system, sans-serif';
+    // Topo: logótipo e nome da banda.
+    const ty = story ? 130 : 90, ls = story ? 84 : 72;
+    if (clLogo.complete && clLogo.naturalWidth) ctx.drawImage(clLogo, M, ty, ls, ls);
+    ctx.font = `600 26px ${body}`; ctx.globalAlpha = 0.8;
+    ctx.fillText('SOUNDBITE', M + ls + 24, ty + 30);
+    ctx.globalAlpha = 1; ctx.font = `800 ${story ? 50 : 44}px ${display}`;
+    ctx.fillText(fitText(ctx, clText('#cl-t-band') || 'Soundbite', W - M * 2 - ls - 24), M + ls + 24, ty + ls - 6);
+
+    // Em baixo, de baixo para cima: tempos, barra de progresso, espectro, dados do ensaio, título.
+    let y = H - (story ? 150 : 80);
+    const a = CL.start, len = clipLen();
+    ctx.font = `500 28px ${body}`; ctx.globalAlpha = 0.75;
+    ctx.fillText(fmtDur(a + (p || 0) * len) || '0:00', M, y);
+    ctx.textAlign = 'right'; ctx.fillText(fmtDur(a + len), W - M, y); ctx.textAlign = 'left'; ctx.globalAlpha = 1;
+    y -= 50;
+    ctx.fillStyle = 'rgba(255,255,255,.28)'; ctx.fillRect(M, y - 3, W - M * 2, 6);
+    ctx.fillStyle = '#F0A53A'; ctx.fillRect(M, y - 3, (W - M * 2) * Math.max(0, Math.min(1, p || 0)), 6);
+    y -= 36;
+    const bh = story ? 190 : 120, gap = 8, bw = (W - M * 2 - gap * (CL_BARS - 1)) / CL_BARS;
+    for (let i = 0; i < CL_BARS; i++) {
+      const played = p == null || (i + 1) / CL_BARS <= p + 1e-9 || p >= 1;
+      const lv = played ? levels[i] : CL.restLv[i] * 0.6;
+      const h = Math.max(8, lv * bh), x = M + i * (bw + gap);
+      ctx.fillStyle = played ? '#F0A53A' : 'rgba(255,255,255,.35)';
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(x, y - h, bw, h, bw / 2); else ctx.rect(x, y - h, bw, h);
+      ctx.fill();
+    }
+    y -= bh + (story ? 80 : 56);
+    // Dados em colunas, como as estatísticas de uma corrida.
+    const stats = [['Ensaio', clText('#cl-t-reh')], ['Data', clText('#cl-t-date')], ['Excerto', fmtDur(len)]].filter((s) => s[1]);
+    const cw = (W - M * 2) / Math.max(1, stats.length);
+    stats.forEach(([k, v], i) => {
+      const x = M + i * cw;
+      ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.font = `600 26px ${body}`; ctx.fillText(k.toUpperCase(), x, y - 58);
+      ctx.fillStyle = '#fff'; ctx.font = `800 44px ${display}`; ctx.fillText(fitText(ctx, v, cw - 24), x, y);
+    });
+    y -= story ? 150 : 140;
+    ctx.font = `800 ${story ? 100 : 84}px ${display}`; ctx.fillStyle = '#fff';
+    const lines = wrapText(ctx, clText('#cl-t-title') || 'Gravação', W - M * 2, story ? 3 : 2);
+    const lh = story ? 104 : 88;
+    lines.reverse().forEach((l, i) => ctx.fillText(l, M, y - i * lh));
+  }
+  const clipLen = () => Math.min(CL.len, CL.dur || CL.len);
+
+  function clRedraw() { if (!CL.playing && !CL.recording) drawClip(null, clLevels()); }
+  function clRender() {
+    const busy = CL.recording;
+    document.querySelectorAll('#clip [data-fmt]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.fmt === CL.fmt)));
+    document.querySelectorAll('#clip [data-len]').forEach((b) => b.setAttribute('aria-checked', String(Number(b.dataset.len) === CL.len)));
+    const max = Math.max(0, Math.floor((CL.dur || 0) - clipLen()));
+    const s = $('#cl-start'); s.max = String(max); s.value = String(Math.min(CL.start, max)); s.disabled = busy || !CL.dur;
+    $('#cl-start-l').textContent = `${fmtDur(CL.start) || '0:00'} – ${fmtDur(CL.start + clipLen())}`;
+    $('#cl-listen use').setAttribute('href', CL.playing ? '#i-pause' : '#i-play');
+    $('#cl-listen span').textContent = CL.playing ? 'Parar' : 'Ouvir';
+    $('#cl-listen').disabled = busy || !CL.src;
+    $('#cl-make').disabled = busy || !CL.src;
+    $('#cl-make').textContent = busy ? 'A gravar…' : CL.out ? 'Criar outra vez' : 'Criar vídeo';
+    $('#cl-image').disabled = busy;
+    $('#cl-share').hidden = !CL.out || busy; $('#cl-save').hidden = !CL.out || busy; clSaveLink();
+    $('#cl-make').hidden = !!CL.out && !busy; $('#cl-image').hidden = !!CL.out && !busy;
+    $('#cl-photo-l').textContent = CL.photo ? 'Trocar fotografia' : 'Fotografia de fundo';
+    $('#cl-nophoto').hidden = !CL.photo;
+    document.querySelectorAll('#clip .cl-seg button, #clip .cl-texts input, #cl-photo, #cl-nophoto').forEach((b) => { b.disabled = busy; });
+    clRedraw();
+  }
+  // Qualquer mudança invalida o vídeo já feito.
+  function clDirty(resetWave) { if (resetWave === true) { CL.wave = null; CL.waveDone = false; } if (CL.out) { CL.out = null; if (CL.outUrl) URL.revokeObjectURL(CL.outUrl); CL.outUrl = null; clStatus(''); } clRender(); }
+
+  async function openClip() {
+    if (!S.current) return;
+    const { reh: r, track: t } = S.current;
+    const seq = ++CL.seq;
+    const startAt = audio.currentTime || 0;
+    audio.pause();
+    clStop();
+    Object.assign(CL, { t, r, out: null, src: null, wave: null, waveDone: false, dur: t.duration || audio.duration || 0, start: 0 });
+    CL.restLv = restLevels(t.id, CL_BARS);
+    $('#cl-t-title').value = t.name;
+    $('#cl-t-band').value = bandName() === 'Soundbite' ? '' : bandName();
+    $('#cl-t-reh').value = r.title || '';
+    $('#cl-t-date').value = r.date ? shortDate(r.date) : '';
+    CL.start = Math.max(0, Math.floor(startAt));
+    if (CL.dur) CL.start = Math.min(CL.start, Math.max(0, Math.floor(CL.dur - clipLen())));
+    clStatus(CL.dur ? 'Escolhe onde começa o excerto. Começa onde ias a ouvir.' : 'A preparar a gravação…');
+    clRender();
+    clDlg.showModal();
+    if (document.fonts && document.fonts.load) Promise.all([document.fonts.load('800 80px "Bricolage Grotesque"'), document.fonts.load('600 26px Inter')]).then(clRedraw, () => {});
+    try {
+      const src = t.blobUrl || (t.demo ? await demoLoop() : READONLY ? mediaUrl(t.id) : await fetchAudio(t));
+      if (seq !== CL.seq) return;
+      CL.src = src;
+      const el = clEl();
+      el.src = src;
+      if (!CL.dur) {
+        await new Promise((res) => { el.addEventListener('loadedmetadata', res, { once: true }); el.addEventListener('error', res, { once: true }); });
+        if (seq !== CL.seq) return;
+        CL.dur = isFinite(el.duration) ? el.duration : 0;
+        CL.start = Math.min(CL.start, Math.max(0, Math.floor(CL.dur - clipLen())));
+      }
+      clStatus('Escolhe onde começa o excerto e, se quiseres, uma fotografia.');
+      clRender();
+    } catch (e) {
+      if (seq !== CL.seq) return;
+      if (e.status === 401 && !READONLY) { clearSession(); clStatus('A sessão Google terminou. Fecha, entra outra vez e volta a tentar. Entretanto podes guardar só a imagem.'); }
+      else clStatus(e.message || String(e));
+      clRender();
+    }
+  }
+
+  // O som passa pelo Web Audio para se poder medir (barras) e gravar junto com a imagem.
+  function clEl() {
+    if (!CL.el) { CL.el = new Audio(); CL.el.crossOrigin = 'anonymous'; CL.el.preload = 'auto'; CL.el.playsInline = true; }
+    return CL.el;
+  }
+  function clGraph() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!CL.ac) {
+      CL.ac = new AC();
+      const node = CL.ac.createMediaElementSource(clEl());
+      CL.fade = CL.ac.createGain();
+      CL.an = CL.ac.createAnalyser(); CL.an.fftSize = 2048;
+      node.connect(CL.fade); CL.fade.connect(CL.an); CL.an.connect(CL.ac.destination);
+      if (CL.ac.createMediaStreamDestination) { CL.dest = CL.ac.createMediaStreamDestination(); CL.fade.connect(CL.dest); }
+    }
+    if (CL.ac.state === 'suspended') CL.ac.resume();
+    return CL.ac;
+  }
+  // Forma de onda verdadeira, desenhada à medida que o excerto toca: cada barra é o volume de um bocadinho do excerto.
+  // Fica guardada, por isso depois de ouvir uma vez a imagem parada também mostra o som real.
+  function measure(p) {
+    if (!CL.wave) CL.wave = new Array(CL_BARS).fill(0);
+    if (!CL.td) CL.td = new Float32Array(CL.an.fftSize);
+    CL.an.getFloatTimeDomainData(CL.td);
+    let sum = 0; for (let k = 0; k < CL.td.length; k++) sum += CL.td[k] * CL.td[k];
+    const v = Math.min(1, Math.max(0.06, Math.sqrt(Math.sqrt(sum / CL.td.length)) * 1.45));
+    const i = Math.min(CL_BARS - 1, Math.floor(p * CL_BARS));
+    CL.wave[i] = Math.max(CL.wave[i], v);
+    if (p >= 1) CL.waveDone = true;
+    return CL.wave;
+  }
+  const clLevels = () => CL.waveDone ? CL.wave : CL.restLv;
+  // Toca o excerto (para ouvir ou para gravar), com entrada e saída suaves. onFrame recebe o progresso.
+  async function clPlay(onFrame) {
+    const ac = clGraph(), el = clEl(), len = clipLen(), a = CL.start;
+    if (el.src !== CL.src) el.src = CL.src;
+    if (el.readyState < 1) await new Promise((res) => { el.addEventListener('loadedmetadata', res, { once: true }); el.addEventListener('error', res, { once: true }); el.load(); });
+    if (Math.abs(el.currentTime - a) > 0.05) {
+      await new Promise((res) => { el.addEventListener('seeked', res, { once: true }); el.currentTime = a; setTimeout(res, 4000); });
+    }
+    const now = ac.currentTime;
+    CL.fade.gain.cancelScheduledValues(now); CL.fade.gain.setValueAtTime(0, now); CL.fade.gain.linearRampToValueAtTime(1, now + 0.25);
+    await el.play();
+    CL.wave = null; CL.waveDone = false;
+    let fadeOut = false;
+    return new Promise((done) => {
+      const tick = () => {
+        if (!CL.playing && !CL.recording) { done(false); return; }
+        const p = Math.max(0, Math.min(1, (el.currentTime - a) / len));
+        if (!fadeOut && el.currentTime >= a + len - 0.6) { fadeOut = true; const t0 = ac.currentTime; CL.fade.gain.setValueAtTime(CL.fade.gain.value, t0); CL.fade.gain.linearRampToValueAtTime(0, t0 + 0.55); }
+        drawClip(p, measure(p));
+        if (onFrame) onFrame(p);
+        if (el.currentTime >= a + len || el.ended) { el.pause(); measure(1); drawClip(1, CL.wave); done(true); return; }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+  }
+  function clStop() {
+    CL.playing = false;
+    if (CL.el) CL.el.pause();
+    if (CL.rec && CL.rec.state !== 'inactive') { CL.cancelled = true; CL.rec.stop(); }
+    CL.recording = false;
+  }
+
+  $('#cl-listen').addEventListener('click', async () => {
+    if (CL.playing) { clStop(); clRender(); return; }
+    CL.playing = true; clRender();
+    try { await clPlay(); } catch (e) { clStatus('Não deu para tocar: ' + (e.message || e)); }
+    CL.playing = false; clRender();
+  });
+
+  $('#cl-make').addEventListener('click', async () => {
+    const mime = clMime();
+    if (!mime || !clCanvas.captureStream) { clStatus('Este browser não consegue criar vídeos. Usa "Só imagem", ou atualiza o browser.'); return; }
+    clGraph();
+    if (!CL.dest) { clStatus('Este browser não consegue gravar o som. Usa "Só imagem".'); return; }
+    clStop();
+    CL.recording = true; CL.cancelled = false; clDirty();
+    const len = clipLen();
+    clStatus(`A gravar o vídeo em tempo real (${len} s). Deixa a app aberta.`);
+    const vtrack = clCanvas.captureStream(30).getVideoTracks()[0];
+    const stream = new MediaStream([vtrack, ...CL.dest.stream.getAudioTracks()]);
+    const chunks = [];
+    let rec;
+    try { rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6e6, audioBitsPerSecond: 160000 }); }
+    catch (e) { rec = new MediaRecorder(stream); }
+    CL.rec = rec;
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    const stopped = new Promise((res) => { rec.onstop = res; });
+    drawClip(0, clLevels());
+    rec.start(1000);
+    let last = -1;
+    let ok = false;
+    try {
+      ok = await clPlay((p) => { const s = Math.floor(p * len); if (s !== last) { last = s; clStatus(`A gravar o vídeo… ${s} de ${len} s. Deixa a app aberta.`); } });
+    } catch (e) { clStatus('Não deu para tocar a gravação: ' + (e.message || e)); }
+    await new Promise((r) => setTimeout(r, 250)); // deixa entrar a última imagem
+    if (rec.state !== 'inactive') rec.stop();
+    await stopped;
+    vtrack.stop();
+    CL.recording = false; CL.rec = null;
+    if (!ok || CL.cancelled || !chunks.length) { if (!CL.cancelled && ok) clStatus('O vídeo saiu vazio. Tenta outra vez ou usa "Só imagem".'); clRender(); return; }
+    const type = (rec.mimeType || mime).split(';')[0];
+    const ext = type.includes('mp4') ? 'mp4' : 'webm';
+    const blob = new Blob(chunks, { type });
+    CL.out = new File([blob], `${slug(clText('#cl-t-title'))}.${ext}`, { type });
+    CL.outUrl = URL.createObjectURL(blob);
+    clStatus(`Vídeo pronto (${fmtSize(blob.size)}).${ext === 'webm' ? ' Atenção: este browser só fez WebM, que algumas redes sociais não aceitam.' : ''} Carrega em Partilhar e escolhe a app.`);
+    clRender();
+  });
+
+  $('#cl-image').addEventListener('click', () => {
+    clStop(); drawClip(null, clLevels());
+    clCanvas.toBlob((blob) => {
+      if (!blob) { clStatus('Não deu para criar a imagem.'); return; }
+      CL.out = new File([blob], `${slug(clText('#cl-t-title'))}.png`, { type: 'image/png' });
+      CL.outUrl = URL.createObjectURL(blob);
+      clStatus('Imagem pronta. Carrega em Partilhar e escolhe a app.');
+      clRender();
+    }, 'image/png');
+  });
+
+  function clSaveLink() { const a = $('#cl-save'); a.href = CL.outUrl || '#'; a.download = CL.out ? CL.out.name : ''; }
+  $('#cl-save').addEventListener('click', clSaveLink);
+  $('#cl-share').addEventListener('click', async () => {
+    if (!CL.out) return;
+    const data = { files: [CL.out], title: clText('#cl-t-title'), text: [clText('#cl-t-title'), clText('#cl-t-band')].filter(Boolean).join(' · ') };
+    if (navigator.canShare && navigator.canShare({ files: [CL.out] })) {
+      try { await navigator.share(data); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+    // Sem menu de partilha com ficheiros (por exemplo no computador): descarrega.
+    clSaveLink(); $('#cl-save').click();
+    clStatus('Este browser não partilha ficheiros diretamente, por isso o ficheiro foi descarregado.');
+  });
+
+  $('#cl-start').addEventListener('input', (e) => { CL.start = Number(e.target.value) || 0; clStop(); clDirty(true); });
+  $('#clip').addEventListener('click', (e) => {
+    const f = e.target.closest('[data-fmt]'); if (f && !CL.recording) { CL.fmt = f.dataset.fmt; clDirty(); return; }
+    const l = e.target.closest('[data-len]'); if (l && !CL.recording) {
+      CL.len = Number(l.dataset.len); clStop();
+      if (CL.dur) CL.start = Math.min(CL.start, Math.max(0, Math.floor(CL.dur - clipLen())));
+      clDirty(true);
+    }
+  });
+  ['#cl-t-title', '#cl-t-band', '#cl-t-reh', '#cl-t-date'].forEach((s) => $(s).addEventListener('input', clDirty));
+  $('#cl-photo').addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => { if (CL.photoUrl) URL.revokeObjectURL(CL.photoUrl); CL.photo = img; CL.photoUrl = url; clDirty(); };
+    img.onerror = () => { URL.revokeObjectURL(url); clStatus('Não deu para abrir essa fotografia. Experimenta outra (JPEG ou PNG).'); };
+    img.src = url;
+  });
+  $('#cl-nophoto').addEventListener('click', () => { if (CL.photoUrl) URL.revokeObjectURL(CL.photoUrl); CL.photo = null; CL.photoUrl = null; clDirty(); });
+  $('#cl-close').addEventListener('click', () => clDlg.close());
+  clDlg.addEventListener('close', () => { CL.seq++; clStop(); });
+  $('#pl-clip').addEventListener('click', openClip);
+
   // ---------- Ouve isto: página de uma só gravação, para amigos ----------
   async function startListen() {
     document.body.classList.add('listen-mode');
