@@ -1468,13 +1468,15 @@
 
     ctx.textBaseline = 'alphabetic'; ctx.fillStyle = '#fff';
     const display = '"Bricolage Grotesque", "Avenir Next", system-ui, sans-serif', body = 'Inter, system-ui, -apple-system, sans-serif';
-    // Topo: logótipo e nome da banda.
-    const ty = story ? 130 : 90, ls = story ? 84 : 72;
+    // Topo: só o logótipo e o lettering "soundbite" (como no ecrã de arranque: âmbar, com a pinta do i vermelha).
+    const ty = story ? 130 : 90, ls = story ? 84 : 72, wx = M + ls + 24, wy = ty + ls / 2;
     if (clLogo.complete && clLogo.naturalWidth) ctx.drawImage(clLogo, M, ty, ls, ls);
-    ctx.font = `600 26px ${body}`; ctx.globalAlpha = 0.8;
-    ctx.fillText('SOUNDBITE', M + ls + 24, ty + 30);
-    ctx.globalAlpha = 1; ctx.font = `800 ${story ? 50 : 44}px ${display}`;
-    ctx.fillText(fitText(ctx, clText('#cl-t-band') || 'Soundbite', W - M * 2 - ls - 24), M + ls + 24, ty + ls - 6);
+    const ws = story ? 56 : 50;
+    ctx.font = `800 ${ws}px ${display}`; ctx.textBaseline = 'middle'; ctx.fillStyle = '#F0A53A';
+    ctx.fillText('soundb\u0131te', wx, wy);
+    const ix = wx + ctx.measureText('soundb').width + ctx.measureText('\u0131').width / 2;
+    ctx.fillStyle = '#E5484D'; ctx.beginPath(); ctx.arc(ix, wy - ws * 0.42, ws * 0.12, 0, Math.PI * 2); ctx.fill();
+    ctx.textBaseline = 'alphabetic'; ctx.fillStyle = '#fff';
 
     // Em baixo, de baixo para cima: tempos, barra de progresso, espectro, dados do ensaio, título.
     let y = H - (story ? 150 : 80);
@@ -1510,6 +1512,13 @@
     const lines = wrapText(ctx, clText('#cl-t-title') || 'Gravação', W - M * 2, story ? 3 : 2);
     const lh = story ? 104 : 88;
     lines.reverse().forEach((l, i) => ctx.fillText(l, M, y - i * lh));
+    // Nome da banda por cima do nome da gravação.
+    const band = clText('#cl-t-band');
+    if (band) {
+      ctx.font = `800 ${story ? 50 : 44}px ${display}`; ctx.globalAlpha = 0.9;
+      ctx.fillText(fitText(ctx, band, W - M * 2), M, y - (lines.length - 1) * lh - (story ? 112 : 96));
+      ctx.globalAlpha = 1;
+    }
   }
   const clipLen = () => Math.min(CL.len, CL.dur || CL.len);
 
