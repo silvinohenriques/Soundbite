@@ -33,9 +33,10 @@
     <li><strong>Endereço de email da tua conta Google.</strong> Quando entras com Google, a app recebe o teu email para mostrar com que conta estás ligado e para te registar como utilizador (ver abaixo).</li>
     <li><strong>Registo de utilizadores.</strong> No primeiro acesso, e depois no máximo uma vez por dia, a app regista-te no Firebase Authentication (um serviço da Google). Ficam guardados o teu email, o identificador da tua conta Google, a data de inscrição e a data do último acesso. Serve só para sabermos quem usa a app e, se for preciso, avisar de mudanças importantes.</li>
     <li><strong>Gravações e nomes.</strong> As gravações, os nomes das bandas, dos ensaios e das músicas ficam no <em>teu</em> Google Drive, em pastas criadas pela app. Não são copiados para nenhum outro sítio. A compressão de áudio é feita no teu próprio aparelho.</li>
+    <li><strong>Comentários.</strong> Os comentários que escreves numa gravação (o texto, o segundo da gravação, o nome que indicaste e a data) ficam no Cloud Firestore do Firebase (um serviço da Google), para a banda os ver. Quem comenta pelo link da banda fica com uma conta anónima do Firebase, sem email, que serve só para poder apagar os próprios comentários. Os comentários só são visíveis para quem tem o link da banda e para o dono, e podem ser apagados por quem os escreveu ou pelo dono.</li>
     <li><strong>Dados guardados no aparelho.</strong> O browser guarda localmente preferências (por exemplo a banda aberta), a sessão Google durante cerca de uma hora e os links da banda que abriste. Podes apagá-los limpando os dados do site no browser.</li>
   </ul>
-  <p>Quem só ouve através de um link da banda ou de um link "ouve isto" não entra com conta nenhuma e não fica registado.</p>
+  <p>Quem só ouve através de um link da banda ou de um link "ouve isto" não entra com conta nenhuma e não fica registado. Se comentar, fica apenas a conta anónima descrita acima.</p>
 
   <h2>Acesso ao Google Drive</h2>
   <p>A app pede apenas a permissão <code>drive.file</code>: só consegue ver e alterar as pastas e ficheiros que ela própria criou ou que carregaste através dela. Não vê o resto do teu Drive.</p>
@@ -46,7 +47,7 @@
 
   <h2>Serviços de terceiros</h2>
   <ul>
-    <li>Google (login, Google Drive e Firebase Authentication), segundo a <a href="https://policies.google.com/privacy" rel="noopener">política de privacidade da Google</a>.</li>
+    <li>Google (login, Google Drive, Firebase Authentication e Cloud Firestore), segundo a <a href="https://policies.google.com/privacy" rel="noopener">política de privacidade da Google</a>.</li>
     <li>GitHub Pages, onde a app está alojada.</li>
     <li>Google Fonts, para os tipos de letra.</li>
   </ul>

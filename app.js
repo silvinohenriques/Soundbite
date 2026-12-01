@@ -296,7 +296,7 @@
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ postBody: 'access_token=' + encodeURIComponent(at) + '&providerId=google.com', requestUri: location.origin, returnSecureToken: true })
       });
-      if (res.ok) store.set(k, todayISO()); else console.warn('Soundbite: registo no Firebase falhou', res.status, await res.text().catch(() => ''));
+      if (res.ok) { store.set(k, todayISO()); saveFb(fbFrom(await res.json(), { email: userEmail })); } else console.warn('Soundbite: registo no Firebase falhou', res.status, await res.text().catch(() => ''));
     } catch (e) { console.warn('Soundbite: registo no Firebase falhou', e); }
   }
   async function token() {
@@ -446,6 +446,7 @@
       else showError(e.message);
     }
     S.loading = false; render();
+    if (seq === loadSeq && !S.needLogin && !S.noFolder) loadComments();
   }
 
   function showError(msg) { const el = $('#error'); el.textContent = msg; el.hidden = !msg; }
@@ -456,11 +457,16 @@
     return `<li class="track${cur === t.id ? ' playing' : ''}">
                 <button class="t-play" data-play="${esc(r.id)}|${esc(t.id)}${song ? '|' + esc(song) : ''}" aria-label="${cur === t.id && !audio.paused ? 'Pausa' : 'Tocar'} ${esc(t.name)}"><svg><use href="#i-${cur === t.id && !audio.paused ? 'pause' : 'play'}"/></svg></button>
                 <div class="t-main"><span class="t-name">${song ? esc(`${shortDate(r.date)} · ${r.title}`) : esc(t.name)}</span>
-                  <span class="t-meta">${song ? `<span>${esc(t.name)}</span>` : ''}${t.duration ? `<span class="num">${fmtDur(t.duration)}</span>` : ''}${t.size ? `<span class="num">${fmtSize(t.size)}</span>` : ''}${t.profile && PROFILES[t.profile] ? `<span class="badge ${t.profile}">${esc(PROFILES[t.profile].label)}</span>` : ''}${t.saved ? `<span class="badge">${esc(t.saved)}</span>` : ''}</span></div>
+                  <span class="t-meta">${song ? `<span>${esc(t.name)}</span>` : ''}${t.duration ? `<span class="num">${fmtDur(t.duration)}</span>` : ''}${t.size ? `<span class="num">${fmtSize(t.size)}</span>` : ''}${t.profile && PROFILES[t.profile] ? `<span class="badge ${t.profile}">${esc(PROFILES[t.profile].label)}</span>` : ''}${t.saved ? `<span class="badge">${esc(t.saved)}</span>` : ''}${cmCount(r, t)}</span></div>
                 ${READONLY ? '' : `<button class="icon-btn t-share" data-share="${esc(r.id)}|${esc(t.id)}" title="Enviar a um amigo (ouve isto)" aria-label="Enviar ${esc(t.name)} a um amigo"><svg><use href="#i-share"/></svg></button>
                 <button class="icon-btn t-edit" data-rename="${esc(r.id)}|${esc(t.id)}" title="Editar (nome, ensaio, apagar)" aria-label="Editar ${esc(t.name)}"><svg><use href="#i-edit"/></svg></button>`}
                 ${t.link ? `<a class="icon-btn t-open" href="${esc(t.link)}" target="_blank" rel="noopener" title="${READONLY ? 'Descarregar ou abrir no Google Drive' : 'Abrir no Google Drive'}" aria-label="Abrir ${esc(t.name)} no Google Drive"><svg><use href="#i-drive"/></svg></a>` : ''}
               </li>`;
+  }
+
+  function cmCount(r, t) {
+    const n = CM.list.filter((c) => c.trackId === t.id).length;
+    return n ? `<button type="button" class="cm-count" data-comments="${esc(r.id)}|${esc(t.id)}" aria-label="${n} ${n === 1 ? 'comentário' : 'comentários'}"><svg aria-hidden="true"><use href="#i-comment"/></svg>${n}</button>` : '';
   }
 
   // ---------- Músicas: a mesma música em ensaios diferentes ----------
@@ -488,6 +494,19 @@
     });
     return list.sort((a, b) => a.label.localeCompare(b.label, 'pt', { sensitivity: 'base', numeric: true }));
   }
+  // ---------- Takes: o mesmo nome no mesmo ensaio ----------
+  // Se uma gravação fica com um nome que já existe nesse ensaio, sugere acrescentar "take N" (o número a seguir ao maior).
+  const normName = (n) => String(n || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  const takeNum = (n) => { const m = String(n).match(/\b(?:take|tk)\s*\.?\s*(\d+)/i); return m ? Number(m[1]) : 1; };
+  function takeSuggestion(name, others) {
+    const k = normName(name);
+    if (!k || !others.some((o) => normName(o) === k)) return null;
+    const sk = songKey(name);
+    const n = Math.max(takeNum(name), ...others.filter((o) => songKey(o) === sk).map(takeNum)) + 1;
+    return `${songLabel(name)} – take ${n}`;
+  }
+  const takeHint = (s) => s ? `<span>Já há uma gravação com este nome neste ensaio.</span><button type="button" class="btn small" data-take-use="${esc(s)}">Usar “${esc(s)}”</button>` : '';
+
   function renderSongs(list) {
     list.innerHTML = `<section class="month">${songGroups().map((g) => {
       const open = S.openSongs.has(g.key);
@@ -582,7 +601,8 @@
     $('#player').hidden = false;
     $('#pl-title').textContent = t.name;
     $('#pl-sub').textContent = sub;
-    render();
+    $('#pl-bubble').hidden = true;
+    render(); renderMarks();
     let src;
     try { src = t.blobUrl || (t.demo ? await demoLoop() : READONLY ? mediaUrl(t.id) : await fetchAudio(t)); }
     catch (e) {
@@ -685,6 +705,8 @@
     if (ac && ac.dataset.action === 'create') { openSetup(); return; }
     const sh = e.target.closest('[data-share]');
     if (sh) { const [r, t] = sh.dataset.share.split('|'); openListenShare(r, t); return; }
+    const cc = e.target.closest('[data-comments]');
+    if (cc) { const [r, t] = cc.dataset.comments.split('|'); openComments(r, t); return; }
     const rn = e.target.closest('[data-rename]');
     if (rn) { const [r, t] = rn.dataset.rename.split('|'); openRename(r, t); return; }
     const pl = e.target.closest('[data-play]');
@@ -725,6 +747,7 @@
     $('#rn-name').value = t.name;
     const opts = S.rehearsals.filter((x) => !x.loose || x === r);
     $('#rn-reh').innerHTML = opts.map((x) => `<option value="${esc(x.id)}"${x === r ? ' selected' : ''}>${esc(rehLabel(x))}</option>`).join('');
+    syncRenameTake();
     $('#rn-status').textContent = '';
     $('#rn-go').disabled = false;
     $('#rn-delete').disabled = false;
@@ -732,6 +755,15 @@
     $('#rn-size-val').textContent = [fmtSize(t.size) || 'tamanho desconhecido', t.profile && PROFILES[t.profile] ? PROFILES[t.profile].label : ''].filter(Boolean).join(' · ');
     rnDlg.showModal();
   }
+  function syncRenameTake() {
+    if (!renaming) return;
+    const dest = S.rehearsals.find((x) => x.id === $('#rn-reh').value) || renaming.r;
+    const s = takeSuggestion($('#rn-name').value.trim(), dest.tracks.filter((x) => x !== renaming.t).map((x) => x.name));
+    $('#rn-take').innerHTML = takeHint(s); $('#rn-take').hidden = !s;
+  }
+  $('#rn-name').addEventListener('input', syncRenameTake);
+  $('#rn-reh').addEventListener('change', syncRenameTake);
+  $('#rn-take').addEventListener('click', (e) => { const b = e.target.closest('[data-take-use]'); if (b) { $('#rn-name').value = b.dataset.takeUse; syncRenameTake(); } });
   $('#rn-close').addEventListener('click', () => rnDlg.close());
   $('#rn-delete').addEventListener('click', async () => {
     if (!renaming) return;
@@ -1219,7 +1251,7 @@
     audio.pause(); audio.removeAttribute('src'); S.current = null; $('#player').hidden = true;
     folderId = id;
     if (!DEMO) { store.set('folderId', id); store.set('bandName', bandName()); }
-    indexId = ''; bandPublic = null; trashInfo = null;
+    indexId = ''; bandPublic = null; trashInfo = null; CM.list = []; CM.band = null; CM.loaded = false;
     S.rehearsals = []; S.open.clear(); S.openSongs.clear(); S.noFolder = false;
     bandDlg.close();
     window.scrollTo(0, 0);
@@ -1747,6 +1779,251 @@
   clDlg.addEventListener('close', () => { CL.seq++; clStop(); });
   $('#pl-clip').addEventListener('click', openClip);
 
+  // ---------- Comentários num ponto da gravação ----------
+  // Ficam no Firestore do Firebase (o mesmo projeto do registo), não no Drive: quem ouve pelo link da banda não tem
+  // login Google nem pode escrever no Drive, mas pode comentar com uma conta anónima do Firebase, criada só quando
+  // comenta pela primeira vez. Cada comentário fica em bands/<id da pasta da banda>/comments e guarda o id da gravação
+  // no Drive (não muda ao mudar o nome, passar para outro ensaio ou comprimir), o segundo, o texto e o nome de quem
+  // escreveu. Quem sabe o id da pasta (o dono e quem tem o link da banda) vê os comentários; os amigos do "ouve isto"
+  // não. Cada pessoa apaga os seus; o dono apaga qualquer um. As regras de segurança estão em firestore.rules.
+  const FB_KEY = CFG.firebaseApiKey || '';
+  const CM = { band: null, list: [], loaded: false, off: false, offMsg: '', busy: false, at: 0, open: null };
+  const fbStoreKey = 'fb.' + (READONLY ? 'band' : 'owner');
+  let fb = readJSON(fbStoreKey, null);
+  function saveFb(s) { fb = s; store.set(fbStoreKey, s ? JSON.stringify(s) : null); }
+  const fbFrom = (j, extra) => Object.assign({ idToken: j.idToken || j.id_token, refreshToken: j.refreshToken || j.refresh_token,
+    uid: j.localId || j.user_id, exp: Date.now() + Number(j.expiresIn || j.expires_in || 3600) * 1000 }, extra);
+  async function fbPost(url, body, form) {
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json' }, body: form ? body : JSON.stringify(body) });
+    if (!res.ok) throw await driveError(res);
+    return res.json();
+  }
+  const IDT = 'https://identitytoolkit.googleapis.com/v1';
+  // Sessão no Firebase: o dono entra com a mesma conta Google; a banda com uma conta anónima.
+  async function fbUser() {
+    if (!FB_KEY) throw new Error('Os comentários precisam do Firebase (firebaseApiKey em config.js).');
+    if (fb && !READONLY && fb.email !== userEmail) saveFb(null); // outra conta Google
+    if (fb && fb.exp > Date.now() + 60000) return fb;
+    if (fb && fb.refreshToken) {
+      try { const j = await fbPost('https://securetoken.googleapis.com/v1/token?key=' + encodeURIComponent(FB_KEY), 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(fb.refreshToken), true); saveFb(fbFrom(j, { email: fb.email, anon: fb.anon })); return fb; }
+      catch (e) { saveFb(null); }
+    }
+    if (READONLY) { saveFb(fbFrom(await fbPost(`${IDT}/accounts:signUp?key=${encodeURIComponent(FB_KEY)}`, { returnSecureToken: true }), { anon: true })); return fb; }
+    const at = await token();
+    saveFb(fbFrom(await fbPost(`${IDT}/accounts:signInWithIdp?key=${encodeURIComponent(FB_KEY)}`,
+      { postBody: 'access_token=' + encodeURIComponent(at) + '&providerId=google.com', requestUri: location.origin, returnSecureToken: true }), { email: userEmail }));
+    return fb;
+  }
+  // O id do projeto Firebase vem de config.js ou é perguntado ao próprio Firebase com a chave (uma vez por aparelho).
+  async function fbProject() {
+    if (CFG.firebaseProjectId) return CFG.firebaseProjectId;
+    const c = store.get('fbProject'); if (c) return c;
+    const res = await fetch(`${IDT}/projects?key=${encodeURIComponent(FB_KEY)}`);
+    if (!res.ok) throw await driveError(res);
+    const j = await res.json();
+    if (!j.projectId) throw new Error('Não foi possível saber o projeto do Firebase.');
+    store.set('fbProject', j.projectId);
+    return j.projectId;
+  }
+  const fsBase = async () => `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(await fbProject())}/databases/(default)/documents`;
+  async function fsFetch(url, opts, auth) {
+    const headers = Object.assign({}, opts && opts.headers);
+    if (auth) headers.Authorization = 'Bearer ' + (await fbUser()).idToken;
+    const u = new URL(url); u.searchParams.set('key', FB_KEY);
+    let res = await fetch(u, Object.assign({}, opts, { headers }));
+    if (res.status === 401 && auth) { fb.exp = 0; headers.Authorization = 'Bearer ' + (await fbUser()).idToken; res = await fetch(u, Object.assign({}, opts, { headers })); }
+    if (!res.ok) throw await driveError(res);
+    return res.status === 204 ? {} : res.json();
+  }
+  const fsVal = (v) => v == null ? null : v.stringValue ?? (v.doubleValue != null ? Number(v.doubleValue) : v.integerValue != null ? Number(v.integerValue) : v.timestampValue ?? null);
+  function fromDoc(d) {
+    const f = d.fields || {};
+    return { id: d.name.split('/').pop(), name: d.name, trackId: fsVal(f.trackId) || '', t: Number(fsVal(f.t)) || 0, text: fsVal(f.text) || '',
+      author: fsVal(f.author) || 'Alguém', uid: fsVal(f.uid) || '', created: fsVal(f.created) || '' };
+  }
+  function demoComments() {
+    const ago = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+    return [
+      { id: 'c1', trackId: 'demo1', t: 42, text: 'Aqui o baixo entra meio tempo atrasado.', author: 'Rui', uid: 'rui', created: ago(30) },
+      { id: 'c2', trackId: 'demo1', t: 95, text: 'Este refrão está brutal, fica assim!', author: 'Inês', uid: 'ines', created: ago(5) },
+      { id: 'c3', trackId: 'demo1', t: 180, text: 'Experimentar acabar aqui em vez de repetir.', author: 'Silvino', uid: 'me', created: ago(2) },
+      { id: 'c4', trackId: 'demo5', t: 12, text: 'Esta é a take boa?', author: 'Inês', uid: 'ines', created: ago(50) }
+    ];
+  }
+  const myUid = () => DEMO ? 'me' : (fb && fb.uid) || '';
+  const commentsFor = (trackId) => CM.list.filter((c) => c.trackId === trackId).sort((a, b) => a.t - b.t || a.created.localeCompare(b.created));
+  const commentsOn = () => MODE !== 'listen' && (DEMO || !!FB_KEY);
+
+  async function loadComments() {
+    if (!commentsOn() || !folderId) return;
+    const band = folderId;
+    if (DEMO) { if (CM.band !== band) { CM.band = band; CM.list = band === 'demo-1' ? demoComments() : []; } CM.loaded = true; render(); renderComments(); return; }
+    try {
+      const base = await fsBase();
+      const out = []; let pageToken = '';
+      do {
+        const j = await fsFetch(`${base}/bands/${encodeURIComponent(band)}/comments?pageSize=300${pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : ''}`);
+        (j.documents || []).forEach((d) => out.push(fromDoc(d)));
+        pageToken = j.nextPageToken;
+      } while (pageToken);
+      if (band !== folderId) return;
+      CM.band = band; CM.list = out; CM.loaded = true; CM.off = false;
+      if (!READONLY) claimBand(band, base);
+    } catch (e) {
+      CM.off = true;
+      CM.offMsg = e.status === 404 || e.status === 403
+        ? (READONLY ? 'Os comentários ainda não estão ligados nesta banda.' : 'Os comentários ainda não estão ligados: falta criar a base de dados no Firebase (ver GUIA.md, “Comentários”).')
+        : 'Não foi possível carregar os comentários. ' + e.message;
+    }
+    render(); renderComments();
+  }
+  // O dono fica registado como dono da banda no Firebase, para poder apagar comentários de outros.
+  async function claimBand(band, base) {
+    if (store.get('bandClaimed.' + band)) return;
+    try {
+      await fsFetch(`${base}/bands/${encodeURIComponent(band)}`).catch(async (e) => {
+        if (e.status !== 404) throw e;
+        const me = await fbUser();
+        await fsFetch(`${base}/bands?documentId=${encodeURIComponent(band)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fields: { ownerUid: { stringValue: me.uid } } }) }, true);
+      });
+      store.set('bandClaimed.' + band, '1');
+    } catch (e) { /* tenta outra vez noutra altura */ }
+  }
+
+  const rtf = new Intl.RelativeTimeFormat('pt-PT', { numeric: 'auto' });
+  function ago(iso) {
+    const s = (Date.parse(iso) - Date.now()) / 1000;
+    if (!isFinite(s)) return '';
+    const a = Math.abs(s);
+    if (a < 60) return 'agora';
+    if (a < 3600) return rtf.format(Math.round(s / 60), 'minute');
+    if (a < 86400) return rtf.format(Math.round(s / 3600), 'hour');
+    if (a < 86400 * 30) return rtf.format(Math.round(s / 86400), 'day');
+    return shortDate(iso.slice(0, 10));
+  }
+
+  const cmDlg = $('#comments');
+  const cmTarget = () => CM.open && S.rehearsals.find((r) => r.id === CM.open.rehId);
+  function findTrack(rehId, trackId) { const r = S.rehearsals.find((x) => x.id === rehId); return r && r.tracks.find((x) => x.id === trackId); }
+  const isCurrent = (trackId) => S.current && S.current.track.id === trackId;
+  function openComments(rehId, trackId) {
+    const t = findTrack(rehId, trackId); if (!t) return;
+    CM.open = { rehId, trackId };
+    CM.at = isCurrent(trackId) ? audio.currentTime || 0 : 0;
+    $('#cm-track').textContent = t.name;
+    $('#cm-status').textContent = '';
+    $('#cm-text').value = '';
+    if (!cmDlg.open) cmDlg.showModal();
+    renderComments();
+    if (!DEMO) loadComments();
+  }
+  function renderComments() {
+    renderMarks();
+    if (!CM.open || !cmDlg.open) return;
+    const list = commentsFor(CM.open.trackId);
+    const me = myUid();
+    $('#cm-list').innerHTML = list.length ? list.map((c) => `
+      <li class="cm-item${c.uid && c.uid === me ? ' mine' : ''}">
+        <button type="button" class="cm-time num" data-cm-seek="${c.t}" title="Ouvir a partir daqui">${fmtDur(c.t) || '0:00'}</button>
+        <div class="cm-body"><div class="cm-head"><strong>${esc(c.author)}</strong><span class="muted">${esc(ago(c.created))}</span></div><p>${esc(c.text)}</p></div>
+        ${(c.uid && c.uid === me) || !READONLY ? `<button type="button" class="icon-btn cm-del" data-cm-del="${esc(c.id)}" aria-label="Apagar comentário"><svg><use href="#i-trash"/></svg></button>` : ''}
+      </li>`).join('')
+      : `<li class="cm-empty muted">${CM.off ? esc(CM.offMsg) : !CM.loaded && !DEMO ? 'A carregar…' : isCurrent(CM.open.trackId) ? 'Ainda não há comentários. Escreve o que achas deste ponto da gravação.' : 'Ainda não há comentários. Toca a gravação e carrega no balão no ponto que queres comentar.'}</li>`;
+    $('#cm-at').textContent = fmtDur(CM.at) || '0:00';
+    const author = store.get('author') || '';
+    $('#cm-namerow').hidden = !!author;
+    $('#cm-as').hidden = !author;
+    $('#cm-as-name').textContent = author;
+    if (!author && !$('#cm-name').value) $('#cm-name').value = !READONLY && userEmail ? cap(userEmail.split('@')[0].split(/[._]/)[0]) : '';
+    $('#cm-send').disabled = CM.busy || CM.off;
+  }
+  // Marcas na barra do leitor, uma por comentário.
+  function renderMarks() {
+    const box = $('#pl-marks'); if (!box) return;
+    const t = S.current && S.current.track;
+    const d = audio.duration || (t && t.duration) || 0;
+    const list = t && d ? commentsFor(t.id) : [];
+    box.innerHTML = list.map((c) => `<i style="left:${Math.min(100, (c.t / d) * 100).toFixed(2)}%"></i>`).join('');
+    const n = t ? commentsFor(t.id).length : 0;
+    $('#pl-cm-n').textContent = n ? String(n) : '';
+    $('#pl-cm-n').hidden = !n;
+    $('#pl-comment').hidden = !commentsOn();
+  }
+  function seekTo(rehId, trackId, sec) {
+    if (isCurrent(trackId) && audio.src) { audio.currentTime = sec; if (audio.paused) audio.play().catch(() => {}); return; }
+    const once = () => { audio.removeEventListener('loadedmetadata', once); try { audio.currentTime = sec; } catch (e) { /* ignora */ } };
+    audio.addEventListener('loadedmetadata', once);
+    play(rehId, trackId);
+  }
+  // Ao ouvir, cada comentário aparece por cima do leitor quando a música passa por ele.
+  let lastT = 0, bubbleTimer = null;
+  audio.addEventListener('timeupdate', () => {
+    const now = audio.currentTime, prev = lastT; lastT = now;
+    if (!S.current || audio.paused || now < prev || now - prev > 2) return;
+    const c = commentsFor(S.current.track.id).find((x) => x.t > prev && x.t <= now);
+    if (!c) return;
+    $('#pl-bubble').innerHTML = `<span class="num">${fmtDur(c.t)}</span> <strong>${esc(c.author)}</strong> ${esc(c.text)}`;
+    $('#pl-bubble').hidden = false;
+    clearTimeout(bubbleTimer); bubbleTimer = setTimeout(() => { $('#pl-bubble').hidden = true; }, 6000);
+  });
+  audio.addEventListener('loadedmetadata', renderMarks);
+  $('#pl-bubble').addEventListener('click', () => { if (S.current) openComments(S.current.reh.id, S.current.track.id); });
+  $('#pl-comment').addEventListener('click', () => {
+    if (!S.current) return;
+    audio.pause(); // para marcar o ponto certo
+    openComments(S.current.reh.id, S.current.track.id);
+  });
+  $('#cm-close').addEventListener('click', () => cmDlg.close());
+  cmDlg.addEventListener('close', () => { CM.open = null; });
+  $('#cm-at-btn').addEventListener('click', () => { if (CM.open && isCurrent(CM.open.trackId)) { CM.at = audio.currentTime || 0; renderComments(); } });
+  $('#cm-as-change').addEventListener('click', () => { $('#cm-name').value = store.get('author') || ''; store.set('author', null); renderComments(); $('#cm-name').focus(); });
+  $('#cm-list').addEventListener('click', async (e) => {
+    const sk = e.target.closest('[data-cm-seek]');
+    if (sk && CM.open) { const { rehId, trackId } = CM.open; seekTo(rehId, trackId, Number(sk.dataset.cmSeek)); cmDlg.close(); return; }
+    const del = e.target.closest('[data-cm-del]'); if (!del) return;
+    const c = CM.list.find((x) => x.id === del.dataset.cmDel); if (!c) return;
+    if (del.dataset.armed !== '1') { del.dataset.armed = '1'; del.classList.add('armed'); $('#cm-status').textContent = 'Toca outra vez no caixote para apagar.'; return; }
+    del.disabled = true;
+    try {
+      if (!DEMO) await fsFetch(`https://firestore.googleapis.com/v1/${c.name}`, { method: 'DELETE' }, true);
+      CM.list = CM.list.filter((x) => x !== c);
+      $('#cm-status').textContent = '';
+      render(); renderComments();
+    } catch (err) { del.disabled = false; $('#cm-status').textContent = err.status === 403 ? 'Só quem escreveu (ou o dono da banda) pode apagar este comentário.' : err.message; }
+  });
+  $('#cm-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!CM.open || CM.busy) return;
+    const text = $('#cm-text').value.replace(/\s+\n/g, '\n').trim().slice(0, 1000);
+    const author = (store.get('author') || cleanName($('#cm-name').value)).slice(0, 40);
+    if (!author) { $('#cm-status').textContent = 'Escreve o teu nome, para a banda saber quem comentou.'; $('#cm-name').focus(); return; }
+    if (!text) { $('#cm-text').focus(); return; }
+    store.set('author', author);
+    const c = { trackId: CM.open.trackId, t: Math.max(0, Math.round(CM.at * 10) / 10), text, author, created: new Date().toISOString() };
+    CM.busy = true; renderComments(); $('#cm-status').textContent = 'A enviar…';
+    try {
+      if (DEMO) Object.assign(c, { id: 'c' + Date.now(), uid: 'me' });
+      else {
+        const me = await fbUser();
+        const doc = await fsFetch(`${await fsBase()}/bands/${encodeURIComponent(folderId)}/comments`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fields: { trackId: { stringValue: c.trackId }, t: { doubleValue: c.t }, text: { stringValue: text }, author: { stringValue: author },
+            uid: { stringValue: me.uid }, created: { timestampValue: c.created } } }) }, true);
+        Object.assign(c, fromDoc(doc));
+      }
+      CM.list.push(c);
+      $('#cm-text').value = '';
+      $('#cm-status').textContent = '';
+      render();
+    } catch (err) {
+      $('#cm-status').textContent = err.status === 401 && !READONLY ? 'A sessão Google terminou. Entra outra vez para comentar.'
+        : err.status === 404 || err.status === 403 ? 'Os comentários ainda não estão ligados (ver GUIA.md, “Comentários”).'
+        : err.status === 400 && /ADMIN_ONLY|OPERATION_NOT_ALLOWED/.test(err.message) ? 'Falta ligar as contas anónimas no Firebase (ver GUIA.md, “Comentários”).'
+        : err.message;
+    }
+    CM.busy = false; renderComments();
+  });
+
   // ---------- Ouve isto: página de uma só gravação, para amigos ----------
   async function startListen() {
     document.body.classList.add('listen-mode');
@@ -1937,6 +2214,7 @@
     $('#up-list').innerHTML = up.files.map((f) => `
       <li class="up-item${f.skip ? ' skipped' : ''}" data-id="${f.id}">
         <input class="song" type="text" data-song="${f.id}" value="${esc(f.song)}" placeholder="Nome da música" aria-label="Nome da música" maxlength="120" autocomplete="off"${f.state === 'ready' || f.state === 'error' ? '' : ' disabled'}>
+        <div class="take-hint" data-take="${f.id}" hidden></div>
         <span class="name">${esc(f.file.name)}</span>
         <span class="size num">${f.result ? `${fmtSize(f.file.size)} → <strong>${fmtSize(f.result.size)}</strong>` : `${fmtSize(f.file.size)}${f.duration ? ' · ' + fmtDur(f.duration) : ''}`}</span>
         ${f.state !== 'ready' ? `<div class="bar"><i style="width:${Math.round((f.pct || 0) * 100)}%"></i></div>` : ''}
@@ -1944,8 +2222,24 @@
         ${f.dup && f.state === 'ready' ? `<div class="dup"><span>${esc(dupText(f))}${f.skip ? ' Não vai ser enviado.' : ''}</span><button class="btn" data-dup="${f.id}">${f.skip ? 'Enviar na mesma' : 'Não enviar'}</button></div>` : ''}
         ${DEMO && f.state === 'done' && f.track ? `<button class="btn listen" data-listen="${f.id}">Ouvir resultado</button>` : ''}
       </li>`).join('');
+    syncUploadTakes();
+  }
+  // Nomes repetidos no ensaio para onde vão as gravações (o que já está no Drive e as outras desta mesma leva).
+  function syncUploadTakes() {
+    const date = $('#up-date').value, title = ($('#up-title').value || 'Ensaio').trim().toLowerCase();
+    const r = S.rehearsals.find((x) => !x.loose && x.date === date && x.title.toLowerCase() === title);
+    const existing = r ? r.tracks.map((x) => x.name) : [];
+    up.files.forEach((f, i) => {
+      const el = document.querySelector(`[data-take="${f.id}"]`); if (!el) return;
+      const editable = (f.state === 'ready' || f.state === 'error') && !f.skip;
+      const before = up.files.slice(0, i).filter((x) => !x.skip).map((x) => x.song);
+      const s = editable ? takeSuggestion((f.song || '').trim(), existing.concat(before)) : null;
+      el.innerHTML = takeHint(s); el.hidden = !s;
+    });
   }
   $('#up-list').addEventListener('click', (e) => {
+    const tk = e.target.closest('[data-take-use]');
+    if (tk) { const f = up.files.find((x) => x.id === tk.closest('[data-take]').dataset.take); if (f) { f.song = tk.dataset.takeUse; renderUpList(); } return; }
     const d = e.target.closest('[data-dup]');
     if (d) { const f = up.files.find((x) => x.id === d.dataset.dup); if (f) { f.skip = !f.skip; renderUpList(); syncGo(); } return; }
     const b = e.target.closest('[data-listen]'); if (!b) return;
@@ -1955,7 +2249,7 @@
 
   $('#up-list').addEventListener('input', (e) => {
     const i = e.target.closest('[data-song]'); if (!i) return;
-    const f = up.files.find((x) => x.id === i.dataset.song); if (f) f.song = i.value;
+    const f = up.files.find((x) => x.id === i.dataset.song); if (f) { f.song = i.value; syncUploadTakes(); }
   });
   // Se já há um ensaio nesse dia, sugere o mesmo nome, para as músicas novas irem para lá.
   let titleTouched = false;
@@ -1964,8 +2258,8 @@
     const r = S.rehearsals.find((x) => !x.loose && x.date === $('#up-date').value);
     $('#up-title').value = r ? r.title : '';
   }
-  $('#up-date').addEventListener('change', suggestTitle);
-  $('#up-title').addEventListener('input', () => { titleTouched = !!$('#up-title').value; });
+  $('#up-date').addEventListener('change', () => { suggestTitle(); syncUploadTakes(); });
+  $('#up-title').addEventListener('input', () => { titleTouched = !!$('#up-title').value; syncUploadTakes(); });
 
   function syncGo() {
     const go = $('#up-go');

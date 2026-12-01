@@ -174,11 +174,29 @@ Enquanto ouves uma gravação, toca no botão com o retângulo e as barras, à d
 
 Funciona no modo do dono e com o link da banda. Nada é enviado para lado nenhum até carregares em Partilhar.
 
+## Comentários num ponto da gravação
+
+Enquanto ouves, toca no balão à direita do leitor. A gravação pára no ponto em que estás e escreves o comentário, que fica marcado nesse segundo (por exemplo "1:35 · Inês · este refrão fica assim"). Na lista, tocar no tempo põe a gravação a tocar a partir daí. Os comentários aparecem também como pontos na barra do leitor, num balão por cima do leitor quando a música passa por eles, e com um contador ao lado de cada gravação.
+
+- **Quem pode comentar:** tu e quem tem o **link da banda**. Quem ouve pelo link da banda não precisa de conta: escreve o nome uma vez e o telemóvel lembra-se. Os amigos do link **"ouve isto"** não veem nem escrevem comentários.
+- **Apagar:** cada pessoa apaga os seus; tu (dono) apagas qualquer um.
+- **Onde ficam:** no Cloud Firestore do Firebase (o mesmo projeto do registo de utilizadores), não no Drive, porque quem tem o link da banda não pode escrever no teu Drive. Os comentários ficam ligados ao ficheiro do Drive, por isso continuam lá se mudares o nome, passares a gravação para outro ensaio ou a comprimires.
+
+### Ligar os comentários (uma vez só, cerca de 5 minutos)
+
+1. <https://console.firebase.google.com/> > projeto **Soundbite** > **Compilação > Firestore Database** > **Criar base de dados**. Escolhe a localização `eur3 (europe-west)` (ou outra na Europa) e o **modo de produção**. Carrega em **Criar**.
+2. No separador **Regras**, apaga o que lá está, cola o conteúdo do ficheiro `firestore.rules` deste repositório e carrega em **Publicar**.
+3. **Authentication > Método de início de sessão > Adicionar novo fornecedor > Anónimo** > ligar > **Guardar**. É isto que deixa a banda comentar sem conta. Em *Utilizadores* vão aparecer linhas "(anónimo)": é uma por telemóvel da banda que já comentou.
+4. Se restringiste a chave *Browser key (auto created by Firebase)* a APIs específicas, junta **Cloud Firestore API** à lista.
+
+Até isto estar feito, a app mostra "Os comentários ainda não estão ligados" e tudo o resto funciona como antes. O plano gratuito chega bem (50 000 leituras e 20 000 escritas por dia).
+
 ## Ficheiros
 
 - `index.html`, `styles.css`, `app.js`: a app.
 - `config.js`: as tuas definições.
 - `privacidade.html`: a política de privacidade.
+- `firestore.rules`: as regras de segurança dos comentários, para colar no Firebase.
 - `encoder-worker.js` e `vendor/lame.min.js`: compressão para MP3 (lamejs, licença LGPL, ver `vendor/LAMEJS-LICENSE.txt`).
 - `sw.js`, `manifest.webmanifest`, `icons/`: o que permite instalar a app no ecrã principal.
 - `tools/build-demo.py`: gera a versão de demonstração num único ficheiro (não é preciso para a app real).

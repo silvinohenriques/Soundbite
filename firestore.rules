@@ -1,0 +1,39 @@
+// Regras do Cloud Firestore para os comentários da Soundbite.
+// Copiar tudo para Firebase > Firestore Database > Regras e carregar em Publicar (ver GUIA.md, "Comentários").
+//
+// bands/<id da pasta da banda no Drive>            { ownerUid }  quem é o dono (pode apagar qualquer comentário)
+// bands/<id da pasta da banda no Drive>/comments/*  { trackId, t, text, author, uid, created }
+//
+// Ler: quem sabe o id da pasta da banda (o dono e quem tem o link da banda).
+// Escrever: qualquer pessoa com sessão no Firebase (o dono com Google, a banda com conta anónima), só em nome próprio.
+// Apagar: quem escreveu, ou o dono da banda.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /bands/{band} {
+      allow get: if true;
+      // Só uma conta Google pode ficar como dona, e só na primeira vez.
+      allow create: if request.auth != null
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.resource.data.keys().hasOnly(['ownerUid'])
+        && request.resource.data.ownerUid == request.auth.uid;
+
+      match /comments/{comment} {
+        allow get, list: if true;
+        allow create: if request.auth != null
+          && request.resource.data.keys().hasOnly(['trackId', 't', 'text', 'author', 'uid', 'created'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.trackId is string && request.resource.data.trackId.size() > 0 && request.resource.data.trackId.size() <= 100
+          && request.resource.data.t is number && request.resource.data.t >= 0 && request.resource.data.t < 86400
+          && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 1000
+          && request.resource.data.author is string && request.resource.data.author.size() > 0 && request.resource.data.author.size() <= 40
+          && request.resource.data.created is timestamp
+          && request.resource.data.created > request.time - duration.value(1, 'd')
+          && request.resource.data.created < request.time + duration.value(1, 'd');
+        allow delete: if request.auth != null
+          && (resource.data.uid == request.auth.uid
+            || get(/databases/$(database)/documents/bands/$(band)).data.ownerUid == request.auth.uid);
+      }
+    }
+  }
+}
