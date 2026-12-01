@@ -1,10 +1,10 @@
 /* Soundbite: gravações de ensaio guardadas no Google Drive, organizadas por data.
    Três modos:
    - Dono (endereço normal): entra com Google e pode carregar, mudar nomes e partilhar.
-   - Banda (?banda=<id da pasta>): sem login, só ouve e descarrega. A pasta fica partilhada no Drive
-     como "qualquer pessoa com o link pode ver", por isso o próprio Drive impede edições e uploads.
+   - Banda (?banda=<id da pasta>): cada membro entra com a sua conta Google (só nome e email, sem acesso ao Drive dele)
+     e, se o dono o adicionou à banda, ouve, descarrega e comenta. Ver "Firebase: membros da banda" mais abaixo.
    - Ouve isto (?ouvir=<id do ficheiro>): página simples com uma só gravação, para amigos.
-   Os modos sem login leem o Drive com a chave da API (googleApiKey em config.js).
+   O som das gravações (banda e "ouve isto") é lido do Drive com a chave da API (googleApiKey em config.js).
    - Permissão drive.file: a app só vê e mexe no que ela própria criou (a pasta "Soundbite – Ensaios").
    - A compressão é feita no próprio aparelho (MP3 com lamejs), antes de enviar. */
 (() => {
@@ -30,7 +30,7 @@
   const readJSON = (k, d) => { try { return JSON.parse(store.get(k) || 'null') || d; } catch (e) { return d; } };
   let folderId = READONLY ? BAND_FOLDER : DEMO ? 'demo-1' : (store.get('folderId') || '');
   let bands = DEMO && !READONLY ? [{ id: 'demo-1', name: CFG.bandName || 'A nossa banda' }] : readJSON('bands', []);
-  // No modo banda (sem login) guarda os links da banda já abertos neste telemóvel, para trocar entre eles.
+  // No modo banda guarda os links da banda já abertos neste telemóvel, para trocar entre eles.
   let bandLinks = readJSON('bandLinks', []);
   if (MODE === 'band' && !bandLinks.some((b) => b.id === BAND_FOLDER)) { bandLinks.unshift({ id: BAND_FOLDER, name: '' }); store.set('bandLinks', JSON.stringify(bandLinks)); }
   const DEFAULT_BAND = CFG.bandName || 'A minha banda';
@@ -183,10 +183,10 @@
       link: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view` };
   }
 
-  // ---------- Índice para a banda ----------
-  // Sem login, o Drive não deixa listar o conteúdo de uma pasta partilhada só por link. Por isso, enquanto o link
-  // da banda estiver ligado, a app do dono guarda na pasta um ficheiro soundbite-indice.json com a lista de ensaios
-  // e gravações. A banda lê esse ficheiro (um só pedido) e toca cada gravação pelo seu id.
+  // ---------- Lista de ensaios para os membros da banda ----------
+  // Os membros não conseguem listar a pasta do Drive do dono, por isso a app do dono guarda a lista de ensaios e
+  // gravações no Firestore (bands/<id>/private/index, só o dono e os membros a leem) sempre que a lista carrega.
+  // Versões antigas guardavam-na num ficheiro público soundbite-indice.json na pasta: esse vai para o lixo do Drive.
   let indexId = '';
   let bandPublic = null; // null = ainda não se sabe
   function indexData() {
@@ -194,31 +194,19 @@
       tracks: r.tracks.map((t) => ({ id: t.id, name: t.name, file: t.file, size: t.size, duration: t.duration, profile: t.profile, mime: t.mime, link: t.link })) })) };
   }
   async function syncIndex(force) {
-    if (DEMO || READONLY || !folderId || !hasToken()) return;
+    if (DEMO || READONLY || !folderId || !hasToken() || !FB_KEY) return;
     const fid = folderId; // se entretanto se trocar de banda, para aqui
     try {
-      if (bandPublic === null || force) bandPublic = await isPublic(fid);
-      if (!bandPublic || fid !== folderId) return;
+      await claimBand(fid);
+      if (fid !== folderId) return;
       const body = JSON.stringify(indexData());
-      if (!force && indexId && store.get('indexSent.' + fid) === body) return;
-      if (!indexId) {
-        const f = await drivePost('/files?fields=id', { name: 'soundbite-indice.json', mimeType: 'application/json', parents: [fid],
-          appProperties: { soundbite: 'index' }, description: 'Lista de ensaios para o link da banda (criado pela app Soundbite).' });
-        indexId = f.id;
+      if (force || store.get('fsIndex.' + fid) !== body) { await writeBandIndex(fid, body); store.set('fsIndex.' + fid, body); }
+      if (indexId) {
+        const old = indexId; indexId = '';
+        await driveUpdate(old, { trashed: true }).catch(() => {});
+        await driveUpdate(fid, { properties: { index: null } }).catch(() => {});
       }
-      const res = await fetch(`${UPLOAD}/${encodeURIComponent(indexId)}?uploadType=media&fields=id`, { method: 'PATCH',
-        headers: { Authorization: 'Bearer ' + await token(), 'Content-Type': 'application/json' }, body });
-      if (!res.ok) throw await driveError(res);
-      await driveUpdate(fid, { properties: { index: indexId, bandName: bandName() } });
-      store.set('indexSent.' + fid, body);
     } catch (e) { /* tenta outra vez da próxima vez que a lista carregar */ }
-  }
-  async function loadBandIndex(id) {
-    const res = await fetch(`${API}/files/${encodeURIComponent(id)}?alt=media&key=${encodeURIComponent(needKey())}`, { cache: 'no-store' });
-    if (!res.ok) throw await driveError(res);
-    const j = await res.json();
-    if (j.bandName) rememberBandName(folderId, j.bandName);
-    return (j.rehearsals || []).map((r) => Object.assign({}, r, { tracks: (r.tracks || []).map((t) => Object.assign({}, t)) }));
   }
 
   async function loadFromDrive() {
@@ -296,7 +284,7 @@
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ postBody: 'access_token=' + encodeURIComponent(at) + '&providerId=google.com', requestUri: location.origin, returnSecureToken: true })
       });
-      if (res.ok) store.set(k, todayISO()); else console.warn('Soundbite: registo no Firebase falhou', res.status, await res.text().catch(() => ''));
+      if (res.ok) { store.set(k, todayISO()); saveFb(fbFrom(await res.json(), { email: userEmail })); } else console.warn('Soundbite: registo no Firebase falhou', res.status, await res.text().catch(() => ''));
     } catch (e) { console.warn('Soundbite: registo no Firebase falhou', e); }
   }
   async function token() {
@@ -419,12 +407,9 @@
     try {
       if (DEMO) S.rehearsals = demoBands[folderId] || (demoBands[folderId] = folderId === 'demo-1' ? demoData() : []);
       else if (READONLY) {
-        const f = await driveGet('/files/' + folderId, { fields: 'id,trashed,properties,appProperties' });
-        if (f.trashed) { const e = new Error('gone'); e.status = 404; throw e; }
-        const n = (f.properties && f.properties.bandName) || (f.appProperties && f.appProperties.bandName);
-        if (n) rememberBandName(folderId, n);
-        const ix = f.properties && f.properties.index;
-        S.rehearsals = ix ? await loadBandIndex(ix) : await loadFromDrive();
+        S.denied = false;
+        if (!fb) { S.needLogin = true; S.rehearsals = []; }
+        else { S.needLogin = false; S.rehearsals = await loadMemberBand(folderId); }
       }
       else if (!hasToken()) { S.needLogin = true; S.rehearsals = []; }
       else {
@@ -441,11 +426,13 @@
       if (!S.open.size && S.rehearsals[0]) S.open.add(S.rehearsals[0].id);
     } catch (e) {
       if (seq !== loadSeq) return;
-      if (READONLY && (e.status === 404 || e.status === 403) && !e.noKey) showError('Este link da banda já não funciona (a partilha foi desligada ou a pasta mudou). Pede um link novo a quem to enviou.');
+      if (READONLY && e.needLogin) { S.needLogin = true; S.rehearsals = []; }
+      else if (READONLY && (e.status === 403 || e.status === 404)) { S.denied = true; S.rehearsals = []; }
       else if (e.status === 401 && !READONLY) { clearSession(); S.needLogin = true; S.rehearsals = []; }
       else showError(e.message);
     }
     S.loading = false; render();
+    if (seq === loadSeq && !S.needLogin && !S.noFolder && !S.denied) loadComments();
   }
 
   function showError(msg) { const el = $('#error'); el.textContent = msg; el.hidden = !msg; }
@@ -456,11 +443,16 @@
     return `<li class="track${cur === t.id ? ' playing' : ''}">
                 <button class="t-play" data-play="${esc(r.id)}|${esc(t.id)}${song ? '|' + esc(song) : ''}" aria-label="${cur === t.id && !audio.paused ? 'Pausa' : 'Tocar'} ${esc(t.name)}"><svg><use href="#i-${cur === t.id && !audio.paused ? 'pause' : 'play'}"/></svg></button>
                 <div class="t-main"><span class="t-name">${song ? esc(`${shortDate(r.date)} · ${r.title}`) : esc(t.name)}</span>
-                  <span class="t-meta">${song ? `<span>${esc(t.name)}</span>` : ''}${t.duration ? `<span class="num">${fmtDur(t.duration)}</span>` : ''}${t.size ? `<span class="num">${fmtSize(t.size)}</span>` : ''}${t.profile && PROFILES[t.profile] ? `<span class="badge ${t.profile}">${esc(PROFILES[t.profile].label)}</span>` : ''}${t.saved ? `<span class="badge">${esc(t.saved)}</span>` : ''}</span></div>
+                  <span class="t-meta">${song ? `<span>${esc(t.name)}</span>` : ''}${t.duration ? `<span class="num">${fmtDur(t.duration)}</span>` : ''}${t.size ? `<span class="num">${fmtSize(t.size)}</span>` : ''}${t.profile && PROFILES[t.profile] ? `<span class="badge ${t.profile}">${esc(PROFILES[t.profile].label)}</span>` : ''}${t.saved ? `<span class="badge">${esc(t.saved)}</span>` : ''}${cmCount(r, t)}</span></div>
                 ${READONLY ? '' : `<button class="icon-btn t-share" data-share="${esc(r.id)}|${esc(t.id)}" title="Enviar a um amigo (ouve isto)" aria-label="Enviar ${esc(t.name)} a um amigo"><svg><use href="#i-share"/></svg></button>
                 <button class="icon-btn t-edit" data-rename="${esc(r.id)}|${esc(t.id)}" title="Editar (nome, ensaio, apagar)" aria-label="Editar ${esc(t.name)}"><svg><use href="#i-edit"/></svg></button>`}
                 ${t.link ? `<a class="icon-btn t-open" href="${esc(t.link)}" target="_blank" rel="noopener" title="${READONLY ? 'Descarregar ou abrir no Google Drive' : 'Abrir no Google Drive'}" aria-label="Abrir ${esc(t.name)} no Google Drive"><svg><use href="#i-drive"/></svg></a>` : ''}
               </li>`;
+  }
+
+  function cmCount(r, t) {
+    const n = CM.list.filter((c) => c.trackId === t.id).length;
+    return n ? `<button type="button" class="cm-count" data-comments="${esc(r.id)}|${esc(t.id)}" aria-label="${n} ${n === 1 ? 'comentário' : 'comentários'}"><svg aria-hidden="true"><use href="#i-comment"/></svg>${n}</button>` : '';
   }
 
   // ---------- Músicas: a mesma música em ensaios diferentes ----------
@@ -517,9 +509,17 @@
     $('#tabs').hidden = true;
 
     const total = S.rehearsals.reduce((a, r) => a + r.tracks.length, 0);
-    $('#summary').textContent = S.loading ? 'A carregar…' : (!DEMO && S.needLogin && !READONLY) ? 'Sem sessão iniciada' : `${S.rehearsals.length} ${S.rehearsals.length === 1 ? 'ensaio' : 'ensaios'} · ${total} ${total === 1 ? 'gravação' : 'gravações'}${READONLY ? ' · só para ouvir' : ''}`;
+    $('#summary').textContent = S.loading ? 'A carregar…' : (!DEMO && S.needLogin) ? 'Sem sessão iniciada' : S.denied ? 'Sem acesso' : `${S.rehearsals.length} ${S.rehearsals.length === 1 ? 'ensaio' : 'ensaios'} · ${total} ${total === 1 ? 'gravação' : 'gravações'}`;
 
     if (S.loading && !S.rehearsals.length) { list.innerHTML = '<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>'; return; }
+    if (READONLY && !DEMO && (S.needLogin || S.denied)) {
+      const named = bandName() !== 'Soundbite', known = named ? esc(bandName()) : 'esta banda';
+      list.innerHTML = S.needLogin
+        ? `<div class="empty"><h2>Entra para ouvir os ensaios ${named ? 'de ' + known : 'da banda'}</h2><p>Usa a conta Google com o email que deste ao dono da banda. Só precisas de entrar uma vez neste telemóvel.</p><p><button class="btn primary" data-action="member-login">Entrar com Google</button></p>
+          <p class="legal muted">A app só fica a saber o teu nome e email, não mexe no teu Drive. <a href="privacidade.html">Política de privacidade</a></p></div>`
+        : `<div class="empty"><h2>Ainda não tens acesso a ${known}</h2><p>A conta <strong>${esc((fb && fb.email) || '')}</strong> não está na lista de membros. Pede ao dono da banda para te adicionar com este email, ou entra com outra conta.</p><p><button class="btn primary" data-action="member-login">Entrar com outra conta</button> <button class="btn" data-action="refresh">Tentar outra vez</button></p></div>`;
+      return;
+    }
     if (!DEMO && S.needLogin) {
       list.innerHTML = `<div class="empty"><h2>Entra com a tua conta Google</h2><p>As gravações estão numa pasta privada do teu Google Drive.</p><p><button class="btn primary" data-action="login">Entrar com Google</button></p>
         <p class="legal muted">Ao entrar, o teu email fica registado como utilizador da Soundbite. <a href="privacidade.html">Política de privacidade</a></p>
@@ -582,7 +582,8 @@
     $('#player').hidden = false;
     $('#pl-title').textContent = t.name;
     $('#pl-sub').textContent = sub;
-    render();
+    $('#pl-bubble').hidden = true;
+    render(); renderMarks();
     let src;
     try { src = t.blobUrl || (t.demo ? await demoLoop() : READONLY ? mediaUrl(t.id) : await fetchAudio(t)); }
     catch (e) {
@@ -683,8 +684,12 @@
     const ac = e.target.closest('[data-action]');
     if (ac && ac.dataset.action === 'login') { signIn().then(() => load()).catch((err) => toast(err.message)); return; }
     if (ac && ac.dataset.action === 'create') { openSetup(); return; }
+    if (ac && ac.dataset.action === 'refresh') { load(); return; }
+    if (ac && ac.dataset.action === 'member-login') { memberSignIn().then(() => load()).catch((err) => toast(err.message)); return; }
     const sh = e.target.closest('[data-share]');
     if (sh) { const [r, t] = sh.dataset.share.split('|'); openListenShare(r, t); return; }
+    const cc = e.target.closest('[data-comments]');
+    if (cc) { const [r, t] = cc.dataset.comments.split('|'); openComments(r, t); return; }
     const rn = e.target.closest('[data-rename]');
     if (rn) { const [r, t] = rn.dataset.rename.split('|'); openRename(r, t); return; }
     const pl = e.target.closest('[data-play]');
@@ -1202,6 +1207,8 @@
     $('#band-new-form').hidden = READONLY;
     $('#band-join').hidden = !READONLY;
     $('#band-owner').hidden = !READONLY;
+    $('#band-me').hidden = !(READONLY && fb && fb.email);
+    $('#band-me-email').textContent = (fb && fb.email) || '';
     $('#band-input').value = bandName();
   }
   $('#band-btn').addEventListener('click', () => {
@@ -1212,6 +1219,7 @@
     bandDlg.showModal();
   });
   $('#band-close').addEventListener('click', () => bandDlg.close());
+  $('#band-logout').addEventListener('click', () => { saveFb(null); store.set('author', null); bandDlg.close(); CM.list = []; load(); });
 
   function switchBand(id) {
     if (id === folderId) { bandDlg.close(); return; }
@@ -1219,7 +1227,7 @@
     audio.pause(); audio.removeAttribute('src'); S.current = null; $('#player').hidden = true;
     folderId = id;
     if (!DEMO) { store.set('folderId', id); store.set('bandName', bandName()); }
-    indexId = ''; bandPublic = null; trashInfo = null;
+    indexId = ''; bandPublic = null; trashInfo = null; CM.list = []; CM.band = null; CM.loaded = false;
     S.rehearsals = []; S.open.clear(); S.openSongs.clear(); S.noFolder = false;
     bandDlg.close();
     window.scrollTo(0, 0);
@@ -1362,7 +1370,7 @@
   function renderShare(status) {
     const o = sharing; if (!o) return;
     $('#sh-status').textContent = status || (o.on
-      ? (o.kind === 'band' ? 'O link da banda está ligado.' : (o.bandOn ? 'Link pronto. (Como o link da banda está ligado, quem tem esse link também ouve esta gravação.)' : 'Link pronto.'))
+      ? (o.kind === 'band' ? 'O link da banda está ligado.' : (o.bandOn ? 'Link pronto. (Os membros da banda também a ouvem na app.)' : 'Link pronto.'))
       : (o.kind === 'band' ? 'A pasta ainda é privada: só tu a vês.' : 'Este link está desligado.'));
     $('#sh-link').value = o.on ? shareUrl() : '';
     $('#sh-linkrow').hidden = !o.on;
@@ -1394,7 +1402,115 @@
     if (navigator.share) { try { await navigator.share(data); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
     copyLink();
   });
-  $('#btn-share').addEventListener('click', openBandShare);
+  $('#btn-share').addEventListener('click', openMembers);
+
+  // ---------- Membros da banda ----------
+  // O dono adiciona cada membro pelo email da conta Google. Isso: 1) põe o email na lista de membros no Firestore,
+  // que é o que dá acesso aos ensaios e aos comentários; 2) partilha a pasta no Drive com esse email (só ver), para o
+  // membro também a ter em "Partilhados comigo"; 3) deixa a pasta "qualquer pessoa com o link", que é o que deixa a app
+  // do membro tocar o som. Remover faz o contrário; quando não sobra nenhum membro a pasta volta a ser privada.
+  const mbDlg = $('#members');
+  const MB = { list: [], busy: false, band: null };
+  const demoMembers = {};
+  const emailOk = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
+  async function openMembers() {
+    MB.band = folderId; MB.list = []; MB.busy = true;
+    $('#mb-h').textContent = 'Membros de ' + bandName();
+    $('#mb-email').value = '';
+    $('#mb-link').value = bandLink(folderId);
+    renderMembers('A carregar…');
+    mbDlg.showModal();
+    try {
+      if (DEMO) MB.list = (demoMembers[folderId] = demoMembers[folderId] || ['ines.baixo@gmail.com', 'rui.bateria@gmail.com']).slice();
+      else {
+        if (!hasToken()) { const e = new Error('A sessão Google terminou.'); e.status = 401; throw e; }
+        await claimBand(folderId);
+        MB.list = (await fsList(`${await bandPath(folderId)}/members`)).map((d) => fsVal((d.fields || {}).email) || d.name.split('/').pop()).sort();
+        // Pastas que tinham o link da banda antigo (sem login) e ainda não têm membros: deixam de estar públicas.
+        if (!MB.list.length && await isPublic(folderId).catch(() => false)) { await setPublic(folderId, false); bandPublic = false; }
+      }
+      MB.busy = false; renderMembers();
+    } catch (e) { MB.busy = false; renderMembers(membersError(e)); }
+  }
+  function membersError(e) {
+    if (e.status === 401 && !e.needLogin) { clearSession(); return 'A sessão Google terminou. Fecha, entra outra vez e volta a tentar.'; }
+    if (e.status === 404 || e.status === 403) return 'Falta preparar o Firebase para os membros da banda (ver GUIA.md, “Banda e comentários”).';
+    return e.message || String(e);
+  }
+  function renderMembers(status) {
+    const n = MB.list.length;
+    $('#mb-list').innerHTML = n ? MB.list.map((m) => `<li class="mb-item"><span class="mb-email">${esc(m)}</span><button type="button" class="icon-btn cm-del" data-mb-del="${esc(m)}" aria-label="Remover ${esc(m)}"><svg><use href="#i-trash"/></svg></button></li>`).join('')
+      : `<li class="cm-empty muted">${MB.busy ? '' : 'Ainda não há membros. Adiciona o email de cada pessoa da banda.'}</li>`;
+    $('#mb-status').textContent = status || '';
+    $('#mb-invite').hidden = !n;
+    $('#mb-send').hidden = !n;
+    ['#mb-add', '#mb-send', '#mb-copy'].forEach((s) => { $(s).disabled = MB.busy; });
+  }
+  async function shareFolderWith(email, on) {
+    const auth = { Authorization: 'Bearer ' + await token() };
+    const u = `${API}/files/${encodeURIComponent(folderId)}/permissions`;
+    if (on) {
+      const res = await fetch(u + '?sendNotificationEmail=false&fields=id', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, auth), body: JSON.stringify({ role: 'reader', type: 'user', emailAddress: email }) });
+      if (!res.ok) throw await driveError(res);
+      return;
+    }
+    const r = await driveGet(`/files/${encodeURIComponent(folderId)}/permissions`, { fields: 'permissions(id,type,emailAddress)' });
+    for (const p of (r.permissions || []).filter((x) => x.type === 'user' && (x.emailAddress || '').toLowerCase() === email)) {
+      const res = await fetch(`${u}/${encodeURIComponent(p.id)}`, { method: 'DELETE', headers: auth });
+      if (!res.ok && res.status !== 404) throw await driveError(res);
+    }
+  }
+  $('#mb-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = $('#mb-email').value.trim().toLowerCase();
+    if (!emailOk(email)) { renderMembers('Escreve um email válido.'); return; }
+    if (MB.list.includes(email)) { renderMembers('Esse email já está na lista.'); return; }
+    if (MB.band !== folderId) return;
+    MB.busy = true; renderMembers('A adicionar…');
+    try {
+      if (DEMO) demoMembers[folderId].push(email);
+      else {
+        if (!MB.list.length && !(await isPublic(folderId))) await setPublic(folderId, true);
+        bandPublic = true;
+        await fsFetch(`${await bandPath(folderId)}/members/${encodeURIComponent(email)}`, { method: 'PATCH', body: JSON.stringify(fsFields({ email, added: new Date() })) });
+        await syncIndex(true);
+        // Partilha no Drive: um extra. Falha para emails que não são conta Google, e isso não impede o acesso pela app.
+        await shareFolderWith(email, true).catch(() => {});
+      }
+      MB.list.push(email); MB.list.sort();
+      $('#mb-email').value = '';
+      MB.busy = false; renderMembers(`${email} já pode entrar. Envia-lhe o link da banda.`);
+    } catch (err) { MB.busy = false; renderMembers(membersError(err)); }
+  });
+  $('#mb-list').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-mb-del]'); if (!b) return;
+    const email = b.dataset.mbDel;
+    if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.classList.add('armed'); renderMembersStatus(`Toca outra vez para remover ${email}.`); return; }
+    MB.busy = true; renderMembers('A remover…');
+    try {
+      if (DEMO) demoMembers[folderId] = demoMembers[folderId].filter((x) => x !== email);
+      else {
+        await fsFetch(`${await bandPath(folderId)}/members/${encodeURIComponent(email)}`, { method: 'DELETE' });
+        await shareFolderWith(email, false).catch(() => {});
+        if (MB.list.length === 1) { await setPublic(folderId, false).catch(() => {}); bandPublic = false; }
+      }
+      MB.list = MB.list.filter((x) => x !== email);
+      MB.busy = false; renderMembers(`${email} deixou de ter acesso à banda.`);
+    } catch (err) { MB.busy = false; renderMembers(membersError(err)); }
+  });
+  function renderMembersStatus(m) { $('#mb-status').textContent = m; }
+  $('#mb-close').addEventListener('click', () => mbDlg.close());
+  async function copyBandLink() {
+    const url = bandLink(folderId);
+    try { await navigator.clipboard.writeText(url); toast('Link copiado.'); }
+    catch (e) { const i = $('#mb-link'); i.select(); try { document.execCommand('copy'); toast('Link copiado.'); } catch (x) { toast('Seleciona o link e copia-o.'); } }
+  }
+  $('#mb-copy').addEventListener('click', copyBandLink);
+  $('#mb-send').addEventListener('click', async () => {
+    const data = { title: `${bandName()} · ensaios`, text: `Ensaios de ${bandName()} na Soundbite. Entra com a tua conta Google:`, url: bandLink(folderId) };
+    if (navigator.share) { try { await navigator.share(data); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+    copyBandLink();
+  });
 
   // ---------- Excerto para redes sociais ----------
   // Cartão estilo "story" (nome da gravação, banda, ensaio, data e a forma de onda do excerto), com foto de fundo opcional.
@@ -1746,6 +1862,302 @@
   $('#cl-close').addEventListener('click', () => clDlg.close());
   clDlg.addEventListener('close', () => { CL.seq++; clStop(); });
   $('#pl-clip').addEventListener('click', openClip);
+
+  // ---------- Firebase: membros da banda, lista de ensaios e comentários ----------
+  // A banda já não entra só com um link: cada membro entra com a sua conta Google e o dono adiciona-o pelo email.
+  // No Firestore (projeto Firebase do registo de utilizadores) fica, por banda (id da pasta da banda no Drive):
+  //   bands/<id>                 dono (uid e email) e nome da banda
+  //   bands/<id>/members/<email> quem faz parte da banda
+  //   bands/<id>/private/index   a lista de ensaios e gravações, que a app do dono escreve sempre que abre
+  //   bands/<id>/comments/*      os comentários (id da gravação no Drive, segundo, texto, nome, uid)
+  // As regras (firestore.rules) só deixam ler e comentar o dono e os membros. O som continua a vir do Drive: a pasta
+  // fica "qualquer pessoa com o link" enquanto houver membros, porque com a permissão drive.file a conta de um membro
+  // não consegue ler ficheiros de outra pessoa. Os ids das gravações só chegam a quem é membro, pela lista acima.
+  const FB_KEY = CFG.firebaseApiKey || '';
+  const CM = { band: null, list: [], loaded: false, off: false, offMsg: '', busy: false, at: 0, open: null };
+  const fbStoreKey = 'fb.' + (READONLY ? 'band' : 'owner');
+  let fb = readJSON(fbStoreKey, null);
+  function saveFb(s) { fb = s; store.set(fbStoreKey, s ? JSON.stringify(s) : null); }
+  const fbFrom = (j, extra) => Object.assign({ idToken: j.idToken || j.id_token, refreshToken: j.refreshToken || j.refresh_token,
+    uid: j.localId || j.user_id, exp: Date.now() + Number(j.expiresIn || j.expires_in || 3600) * 1000 }, extra);
+  async function fbPost(url, body, form) {
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json' }, body: form ? body : JSON.stringify(body) });
+    if (!res.ok) throw await driveError(res);
+    return res.json();
+  }
+  const IDT = 'https://identitytoolkit.googleapis.com/v1';
+  const idpSignIn = (at) => fbPost(`${IDT}/accounts:signInWithIdp?key=${encodeURIComponent(FB_KEY)}`,
+    { postBody: 'access_token=' + encodeURIComponent(at) + '&providerId=google.com', requestUri: location.origin, returnSecureToken: true });
+  const needLoginErr = () => { const e = new Error('Entra com a tua conta Google.'); e.needLogin = true; return e; };
+  // Sessão no Firebase, com a conta Google: o dono a partir do login do Drive, o membro com o login próprio (memberSignIn).
+  // Fica guardada no telemóvel e renova-se sozinha, por isso cada membro só entra uma vez.
+  async function fbUser() {
+    if (!FB_KEY) throw new Error('Falta o Firebase (firebaseApiKey em config.js).');
+    if (fb && !READONLY && fb.email !== userEmail) saveFb(null); // outra conta Google
+    if (fb && fb.exp > Date.now() + 60000) return fb;
+    if (fb && fb.refreshToken) {
+      try { const j = await fbPost('https://securetoken.googleapis.com/v1/token?key=' + encodeURIComponent(FB_KEY), 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(fb.refreshToken), true); saveFb(fbFrom(j, { email: fb.email, name: fb.name })); return fb; }
+      catch (e) { if (e.status === 400 || e.status === 401 || e.status === 403) saveFb(null); else throw e; }
+    }
+    if (READONLY) throw needLoginErr();
+    const j = await idpSignIn(await token());
+    saveFb(fbFrom(j, { email: userEmail, name: j.displayName || '' }));
+    return fb;
+  }
+  // Login de um membro da banda: só pede o email (não pede acesso ao Drive). Tem de ser chamado num clique.
+  function memberSignIn() {
+    return new Promise((res, rej) => {
+      if (!(window.google && google.accounts && google.accounts.oauth2)) return rej(new Error('O login da Google ainda está a carregar. Tenta outra vez dentro de um segundo.'));
+      if (!FB_KEY) return rej(new Error('Falta o Firebase (firebaseApiKey em config.js).'));
+      google.accounts.oauth2.initTokenClient({
+        client_id: CFG.googleClientId,
+        scope: 'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile',
+        callback: async (r) => {
+          if (r.error) return rej(new Error('Login cancelado ou recusado.'));
+          try { const j = await idpSignIn(r.access_token); saveFb(fbFrom(j, { email: (j.email || '').toLowerCase(), name: j.displayName || '' })); res(fb); }
+          catch (e) { rej(new Error('Não foi possível entrar: ' + e.message)); }
+        },
+        error_callback: (e) => rej(new Error(e && e.type === 'popup_closed' ? 'A janela de login foi fechada.' : 'Não foi possível entrar com Google.'))
+      }).requestAccessToken({ prompt: 'select_account' });
+    });
+  }
+  // O id do projeto Firebase vem de config.js ou é perguntado ao próprio Firebase com a chave (uma vez por aparelho).
+  async function fbProject() {
+    if (CFG.firebaseProjectId) return CFG.firebaseProjectId;
+    const c = store.get('fbProject'); if (c) return c;
+    const res = await fetch(`${IDT}/projects?key=${encodeURIComponent(FB_KEY)}`);
+    if (!res.ok) throw await driveError(res);
+    const j = await res.json();
+    if (!j.projectId) throw new Error('Não foi possível saber o projeto do Firebase.');
+    store.set('fbProject', j.projectId);
+    return j.projectId;
+  }
+  const fsBase = async () => `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(await fbProject())}/databases/(default)/documents`;
+  const bandPath = async (band) => `${await fsBase()}/bands/${encodeURIComponent(band)}`;
+  async function fsFetch(url, opts) {
+    const headers = Object.assign({}, opts && opts.body ? { 'Content-Type': 'application/json' } : {}, opts && opts.headers);
+    headers.Authorization = 'Bearer ' + (await fbUser()).idToken;
+    const u = new URL(url); u.searchParams.set('key', FB_KEY);
+    let res = await fetch(u, Object.assign({}, opts, { headers }));
+    if (res.status === 401) { fb.exp = 0; headers.Authorization = 'Bearer ' + (await fbUser()).idToken; res = await fetch(u, Object.assign({}, opts, { headers })); }
+    if (!res.ok) throw await driveError(res);
+    return res.status === 204 ? {} : res.json();
+  }
+  async function fsList(url) {
+    const out = []; let pageToken = '';
+    do {
+      const j = await fsFetch(`${url}?pageSize=300${pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : ''}`);
+      out.push(...(j.documents || []));
+      pageToken = j.nextPageToken;
+    } while (pageToken);
+    return out;
+  }
+  const fsVal = (v) => v == null ? null : v.stringValue ?? (v.doubleValue != null ? Number(v.doubleValue) : v.integerValue != null ? Number(v.integerValue) : v.timestampValue ?? null);
+  const fsFields = (o) => ({ fields: Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'number' ? { doubleValue: v } : v instanceof Date ? { timestampValue: v.toISOString() } : { stringValue: String(v) }])) });
+  const fsMask = (o) => Object.keys(o).map((k) => 'updateMask.fieldPaths=' + k).join('&');
+
+  // O dono regista a banda no Firestore (e atualiza o nome), para os membros e as regras saberem de quem é.
+  const claiming = {};
+  function claimBand(band) {
+    const name = bandName();
+    if (store.get('bandDoc.' + band) === name) return Promise.resolve();
+    if (!claiming[band]) claiming[band] = doClaim(band, name).finally(() => { delete claiming[band]; });
+    return claiming[band];
+  }
+  async function doClaim(band, name) {
+    const k = 'bandDoc.' + band;
+    const p = await bandPath(band);
+    let doc = null;
+    try { doc = await fsFetch(p); } catch (e) { if (e.status !== 404) throw e; }
+    const me = await fbUser();
+    if (!doc) await fsFetch(`${await fsBase()}/bands?documentId=${encodeURIComponent(band)}`, { method: 'POST', body: JSON.stringify(fsFields({ ownerUid: me.uid, ownerEmail: userEmail, name })) });
+    else if (fsVal((doc.fields || {}).name) !== name) await fsFetch(`${p}?${fsMask({ name: 1 })}`, { method: 'PATCH', body: JSON.stringify(fsFields({ name })) });
+    store.set(k, name);
+  }
+  // A lista de ensaios que os membros veem. Só é escrita quando muda.
+  async function writeBandIndex(band, body) {
+    await fsFetch(`${await bandPath(band)}/private/index`, { method: 'PATCH', body: JSON.stringify(fsFields({ json: body, updated: new Date() })) });
+  }
+  // Lido pela app de um membro: nome da banda e lista de ensaios. 403 = esta conta não é membro.
+  async function loadMemberBand(band) {
+    const p = await bandPath(band);
+    const doc = await fsFetch(p);
+    const n = fsVal((doc.fields || {}).name);
+    if (n) rememberBandName(band, n);
+    let ix = null;
+    try { ix = await fsFetch(`${p}/private/index`); } catch (e) { if (e.status !== 404) throw e; }
+    let j = {};
+    try { j = JSON.parse(fsVal(((ix || {}).fields || {}).json) || '{}'); } catch (e) { /* lista estragada: fica vazia */ }
+    return (j.rehearsals || []).map((r) => Object.assign({}, r, { tracks: (r.tracks || []).map((t) => Object.assign({}, t)) }));
+  }
+
+  function fromDoc(d) {
+    const f = d.fields || {};
+    return { id: d.name.split('/').pop(), name: d.name, trackId: fsVal(f.trackId) || '', t: Number(fsVal(f.t)) || 0, text: fsVal(f.text) || '',
+      author: fsVal(f.author) || 'Alguém', uid: fsVal(f.uid) || '', created: fsVal(f.created) || '' };
+  }
+  function demoComments() {
+    const ago = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+    return [
+      { id: 'c1', trackId: 'demo1', t: 42, text: 'Aqui o baixo entra meio tempo atrasado.', author: 'Rui', uid: 'rui', created: ago(30) },
+      { id: 'c2', trackId: 'demo1', t: 95, text: 'Este refrão está brutal, fica assim!', author: 'Inês', uid: 'ines', created: ago(5) },
+      { id: 'c3', trackId: 'demo1', t: 180, text: 'Experimentar acabar aqui em vez de repetir.', author: 'Silvino', uid: 'me', created: ago(2) },
+      { id: 'c4', trackId: 'demo5', t: 12, text: 'Esta é a take boa?', author: 'Inês', uid: 'ines', created: ago(50) }
+    ];
+  }
+  const myUid = () => DEMO ? 'me' : (fb && fb.uid) || '';
+  const commentsFor = (trackId) => CM.list.filter((c) => c.trackId === trackId).sort((a, b) => a.t - b.t || a.created.localeCompare(b.created));
+  const commentsOn = () => MODE !== 'listen' && (DEMO || !!FB_KEY);
+
+  async function loadComments() {
+    if (!commentsOn() || !folderId) return;
+    const band = folderId;
+    if (DEMO) { if (CM.band !== band) { CM.band = band; CM.list = band === 'demo-1' ? demoComments() : []; } CM.loaded = true; render(); renderComments(); return; }
+    try {
+      if (!READONLY) await claimBand(band);
+      const out = (await fsList(`${await bandPath(band)}/comments`)).map(fromDoc);
+      if (band !== folderId) return;
+      CM.band = band; CM.list = out; CM.loaded = true; CM.off = false;
+    } catch (e) {
+      CM.off = true;
+      CM.offMsg = e.status === 404 || (e.status === 403 && !READONLY)
+        ? 'Os comentários ainda não estão ligados: falta criar a base de dados no Firebase (ver GUIA.md, “Banda e comentários”).'
+        : e.status === 403 ? 'Não tens acesso aos comentários desta banda.'
+        : 'Não foi possível carregar os comentários. ' + e.message;
+    }
+    render(); renderComments();
+  }
+
+  const rtf = new Intl.RelativeTimeFormat('pt-PT', { numeric: 'auto' });
+  function ago(iso) {
+    const s = (Date.parse(iso) - Date.now()) / 1000;
+    if (!isFinite(s)) return '';
+    const a = Math.abs(s);
+    if (a < 60) return 'agora';
+    if (a < 3600) return rtf.format(Math.round(s / 60), 'minute');
+    if (a < 86400) return rtf.format(Math.round(s / 3600), 'hour');
+    if (a < 86400 * 30) return rtf.format(Math.round(s / 86400), 'day');
+    return shortDate(iso.slice(0, 10));
+  }
+
+  const cmDlg = $('#comments');
+  const cmTarget = () => CM.open && S.rehearsals.find((r) => r.id === CM.open.rehId);
+  function findTrack(rehId, trackId) { const r = S.rehearsals.find((x) => x.id === rehId); return r && r.tracks.find((x) => x.id === trackId); }
+  const isCurrent = (trackId) => S.current && S.current.track.id === trackId;
+  function openComments(rehId, trackId) {
+    const t = findTrack(rehId, trackId); if (!t) return;
+    CM.open = { rehId, trackId };
+    CM.at = isCurrent(trackId) ? audio.currentTime || 0 : 0;
+    $('#cm-track').textContent = t.name;
+    $('#cm-status').textContent = '';
+    $('#cm-text').value = '';
+    if (!cmDlg.open) cmDlg.showModal();
+    renderComments();
+    if (!DEMO) loadComments();
+  }
+  function renderComments() {
+    renderMarks();
+    if (!CM.open || !cmDlg.open) return;
+    const list = commentsFor(CM.open.trackId);
+    const me = myUid();
+    $('#cm-list').innerHTML = list.length ? list.map((c) => `
+      <li class="cm-item${c.uid && c.uid === me ? ' mine' : ''}">
+        <button type="button" class="cm-time num" data-cm-seek="${c.t}" title="Ouvir a partir daqui">${fmtDur(c.t) || '0:00'}</button>
+        <div class="cm-body"><div class="cm-head"><strong>${esc(c.author)}</strong><span class="muted">${esc(ago(c.created))}</span></div><p>${esc(c.text)}</p></div>
+        ${(c.uid && c.uid === me) || !READONLY ? `<button type="button" class="icon-btn cm-del" data-cm-del="${esc(c.id)}" aria-label="Apagar comentário"><svg><use href="#i-trash"/></svg></button>` : ''}
+      </li>`).join('')
+      : `<li class="cm-empty muted">${CM.off ? esc(CM.offMsg) : !CM.loaded && !DEMO ? 'A carregar…' : isCurrent(CM.open.trackId) ? 'Ainda não há comentários. Escreve o que achas deste ponto da gravação.' : 'Ainda não há comentários. Toca a gravação e carrega no balão no ponto que queres comentar.'}</li>`;
+    $('#cm-at').textContent = fmtDur(CM.at) || '0:00';
+    const author = store.get('author') || '';
+    $('#cm-namerow').hidden = !!author;
+    $('#cm-as').hidden = !author;
+    $('#cm-as-name').textContent = author;
+    if (!author && !$('#cm-name').value) $('#cm-name').value = (fb && fb.name ? fb.name.split(' ')[0] : '') || (!READONLY && userEmail ? cap(userEmail.split('@')[0].split(/[._]/)[0]) : '');
+    $('#cm-send').disabled = CM.busy || CM.off;
+  }
+  // Marcas na barra do leitor, uma por comentário.
+  function renderMarks() {
+    const box = $('#pl-marks'); if (!box) return;
+    const t = S.current && S.current.track;
+    const d = audio.duration || (t && t.duration) || 0;
+    const list = t && d ? commentsFor(t.id) : [];
+    box.innerHTML = list.map((c) => `<i style="left:${Math.min(100, (c.t / d) * 100).toFixed(2)}%"></i>`).join('');
+    const n = t ? commentsFor(t.id).length : 0;
+    $('#pl-cm-n').textContent = n ? String(n) : '';
+    $('#pl-cm-n').hidden = !n;
+    $('#pl-comment').hidden = !commentsOn();
+  }
+  function seekTo(rehId, trackId, sec) {
+    if (isCurrent(trackId) && audio.src) { audio.currentTime = sec; if (audio.paused) audio.play().catch(() => {}); return; }
+    const once = () => { audio.removeEventListener('loadedmetadata', once); try { audio.currentTime = sec; } catch (e) { /* ignora */ } };
+    audio.addEventListener('loadedmetadata', once);
+    play(rehId, trackId);
+  }
+  // Ao ouvir, cada comentário aparece por cima do leitor quando a música passa por ele.
+  let lastT = 0, bubbleTimer = null;
+  audio.addEventListener('timeupdate', () => {
+    const now = audio.currentTime, prev = lastT; lastT = now;
+    if (!S.current || audio.paused || now < prev || now - prev > 2) return;
+    const c = commentsFor(S.current.track.id).find((x) => x.t > prev && x.t <= now);
+    if (!c) return;
+    $('#pl-bubble').innerHTML = `<span class="num">${fmtDur(c.t)}</span> <strong>${esc(c.author)}</strong> ${esc(c.text)}`;
+    $('#pl-bubble').hidden = false;
+    clearTimeout(bubbleTimer); bubbleTimer = setTimeout(() => { $('#pl-bubble').hidden = true; }, 6000);
+  });
+  audio.addEventListener('loadedmetadata', renderMarks);
+  $('#pl-bubble').addEventListener('click', () => { if (S.current) openComments(S.current.reh.id, S.current.track.id); });
+  $('#pl-comment').addEventListener('click', () => {
+    if (!S.current) return;
+    audio.pause(); // para marcar o ponto certo
+    openComments(S.current.reh.id, S.current.track.id);
+  });
+  $('#cm-close').addEventListener('click', () => cmDlg.close());
+  cmDlg.addEventListener('close', () => { CM.open = null; });
+  $('#cm-at-btn').addEventListener('click', () => { if (CM.open && isCurrent(CM.open.trackId)) { CM.at = audio.currentTime || 0; renderComments(); } });
+  $('#cm-as-change').addEventListener('click', () => { $('#cm-name').value = store.get('author') || ''; store.set('author', null); renderComments(); $('#cm-name').focus(); });
+  $('#cm-list').addEventListener('click', async (e) => {
+    const sk = e.target.closest('[data-cm-seek]');
+    if (sk && CM.open) { const { rehId, trackId } = CM.open; seekTo(rehId, trackId, Number(sk.dataset.cmSeek)); cmDlg.close(); return; }
+    const del = e.target.closest('[data-cm-del]'); if (!del) return;
+    const c = CM.list.find((x) => x.id === del.dataset.cmDel); if (!c) return;
+    if (del.dataset.armed !== '1') { del.dataset.armed = '1'; del.classList.add('armed'); $('#cm-status').textContent = 'Toca outra vez no caixote para apagar.'; return; }
+    del.disabled = true;
+    try {
+      if (!DEMO) await fsFetch(`https://firestore.googleapis.com/v1/${c.name}`, { method: 'DELETE' });
+      CM.list = CM.list.filter((x) => x !== c);
+      $('#cm-status').textContent = '';
+      render(); renderComments();
+    } catch (err) { del.disabled = false; $('#cm-status').textContent = err.status === 403 ? 'Só quem escreveu (ou o dono da banda) pode apagar este comentário.' : err.message; }
+  });
+  $('#cm-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!CM.open || CM.busy) return;
+    const text = $('#cm-text').value.replace(/\s+\n/g, '\n').trim().slice(0, 1000);
+    const author = (store.get('author') || cleanName($('#cm-name').value)).slice(0, 40);
+    if (!author) { $('#cm-status').textContent = 'Escreve o teu nome, para a banda saber quem comentou.'; $('#cm-name').focus(); return; }
+    if (!text) { $('#cm-text').focus(); return; }
+    store.set('author', author);
+    const c = { trackId: CM.open.trackId, t: Math.max(0, Math.round(CM.at * 10) / 10), text, author, created: new Date().toISOString() };
+    CM.busy = true; renderComments(); $('#cm-status').textContent = 'A enviar…';
+    try {
+      if (DEMO) Object.assign(c, { id: 'c' + Date.now(), uid: 'me' });
+      else {
+        const me = await fbUser();
+        const doc = await fsFetch(`${await bandPath(folderId)}/comments`, { method: 'POST', body: JSON.stringify(fsFields({ trackId: c.trackId, t: c.t, text, author, uid: me.uid, created: new Date(c.created) })) });
+        Object.assign(c, fromDoc(doc));
+      }
+      CM.list.push(c);
+      $('#cm-text').value = '';
+      $('#cm-status').textContent = '';
+      render();
+    } catch (err) {
+      $('#cm-status').textContent = err.needLogin || err.status === 401 ? 'A sessão terminou. Entra outra vez com a tua conta Google para comentar.'
+        : err.status === 403 ? (READONLY ? 'Esta conta já não faz parte da banda.' : 'Os comentários ainda não estão ligados (ver GUIA.md, “Banda e comentários”).')
+        : err.status === 404 ? 'Os comentários ainda não estão ligados (ver GUIA.md, “Banda e comentários”).'
+        : err.message;
+    }
+    CM.busy = false; renderComments();
+  });
 
   // ---------- Ouve isto: página de uma só gravação, para amigos ----------
   async function startListen() {
@@ -2120,7 +2532,7 @@
   }
   if (MODE === 'listen') startListen();
   else {
-    if (!DEMO && !READONLY) loadGis().catch(() => {}); // prepara o botão "Entrar com Google"
+    if (!DEMO) loadGis().catch(() => {}); // prepara o botão "Entrar com Google"
     load();
   }
 })();

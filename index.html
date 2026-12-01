@@ -42,6 +42,7 @@
   <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-clip" viewBox="0 0 24 24"><rect x="5" y="2.5" width="14" height="19" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 10v4m3-6v8m3-5v2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
   <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="9.5" r="1.8" fill="currentColor"/><path d="m4 18 5-5 3.5 3.5L15 14l5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-comment" viewBox="0 0 24 24"><path d="M20 12.5a7.5 7.5 0 0 1-11.06 6.6L4 20.5l1.4-4.6A7.5 7.5 0 1 1 20 12.5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 11h6m-6 3h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 </svg>
 
@@ -56,7 +57,7 @@
     </div>
     <div class="actions">
       <button id="btn-refresh" class="icon-btn" title="Atualizar" aria-label="Atualizar"><svg><use href="#i-refresh"/></svg></button>
-      <button id="btn-share" class="icon-btn" title="Partilhar com a banda" aria-label="Partilhar com a banda" hidden><svg><use href="#i-users"/></svg></button>
+      <button id="btn-share" class="icon-btn" title="Membros da banda" aria-label="Membros da banda" hidden><svg><use href="#i-users"/></svg></button>
       <button id="btn-upload" class="btn primary" hidden><svg><use href="#i-up"/></svg><span>Carregar</span></button>
     </div>
   </div>
@@ -95,6 +96,7 @@
 </main>
 
 <div id="player" class="player" hidden>
+  <button id="pl-bubble" type="button" class="pl-bubble" hidden></button>
   <div class="player-inner">
     <button id="pl-prev" class="icon-btn" aria-label="Gravação anterior"><svg><use href="#i-prev"/></svg></button>
     <button id="pl-play" class="play-btn" aria-label="Tocar"><svg><use href="#i-play"/></svg></button>
@@ -103,10 +105,11 @@
       <div class="pl-text"><strong id="pl-title"></strong><span id="pl-sub" class="muted"></span></div>
       <div class="pl-seek">
         <span id="pl-cur" class="num">0:00</span>
-        <input id="pl-seek" type="range" min="0" max="1000" value="0" aria-label="Posição">
+        <div class="seek-wrap"><input id="pl-seek" type="range" min="0" max="1000" value="0" aria-label="Posição"><div id="pl-marks" class="pl-marks" aria-hidden="true"></div></div>
         <span id="pl-dur" class="num">0:00</span>
       </div>
     </div>
+    <button id="pl-comment" class="icon-btn pl-comment" title="Comentar este ponto da gravação" aria-label="Comentários"><svg><use href="#i-comment"/></svg><span id="pl-cm-n" class="pl-cm-n" hidden></span></button>
     <button id="pl-clip" class="icon-btn" title="Partilhar um excerto nas redes sociais" aria-label="Partilhar um excerto nas redes sociais"><svg><use href="#i-clip"/></svg></button>
   </div>
 </div>
@@ -233,9 +236,34 @@
       <label class="field"><span>Abrir outro link da banda</span><input id="band-join-input" type="url" autocomplete="off" placeholder="https://…?banda=…"></label>
       <button type="submit" class="btn">Abrir</button>
     </form>
+    <p id="band-me" class="cp-note" hidden>Entraste como <strong id="band-me-email"></strong>. <button id="band-logout" type="button" class="linkish">Sair</button></p>
     <p id="band-owner" class="cp-note" hidden>Tens gravações tuas? <a href="./?dono">Entra com a tua conta Google</a>.</p>
     <div id="band-status" class="muted" aria-live="polite"></div>
     <p class="legal muted"><a href="privacidade.html">Política de privacidade</a></p>
+  </div>
+</dialog>
+
+<!-- Membros da banda: quem pode entrar com a conta Google e ver os ensaios desta banda. -->
+<dialog id="members" class="sheet" aria-labelledby="mb-h">
+  <div class="sheet-head">
+    <h2 id="mb-h">Membros da banda</h2>
+    <button id="mb-close" type="button" class="icon-btn" aria-label="Fechar">✕</button>
+  </div>
+  <div class="sheet-body">
+    <p class="cp-note">Cada membro entra na app com a sua conta Google e vê todos os ensaios desta banda: ouve, descarrega e comenta. Não pode mudar nomes, apagar nem carregar nada.</p>
+    <ol id="mb-list" class="cm-list"></ol>
+    <form id="mb-form" class="band-sub">
+      <label class="field"><span>Adicionar pelo email da conta Google</span><input id="mb-email" type="email" autocomplete="off" autocapitalize="off" enterkeyhint="done" placeholder="nome@gmail.com"></label>
+      <button id="mb-add" type="submit" class="btn">Adicionar</button>
+    </form>
+    <div id="mb-invite" class="prose" hidden>
+      <p class="cp-note">Envia o link da banda aos membros. Só entra quem estiver nesta lista.</p>
+      <div class="sh-linkrow"><input id="mb-link" type="text" readonly aria-label="Link da banda"><button id="mb-copy" type="button" class="btn">Copiar</button></div>
+    </div>
+    <p id="mb-status" class="cp-note" aria-live="polite"></p>
+  </div>
+  <div class="sheet-foot">
+    <button id="mb-send" type="button" class="btn primary wide" hidden><svg><use href="#i-share"/></svg>Enviar link da banda</button>
   </div>
 </dialog>
 
@@ -304,6 +332,29 @@
   </div>
 </dialog>
 
+<!-- Comentários num ponto da gravação: a lista por ordem de tempo e, em baixo, escrever um novo. -->
+<dialog id="comments" class="sheet" aria-labelledby="cm-h">
+  <div class="sheet-head">
+    <div class="cm-title"><h2 id="cm-h">Comentários</h2><p id="cm-track" class="muted"></p></div>
+    <button id="cm-close" type="button" class="icon-btn" aria-label="Fechar">✕</button>
+  </div>
+  <div class="sheet-body">
+    <ol id="cm-list" class="cm-list"></ol>
+  </div>
+  <form id="cm-form" class="sheet-foot cm-form">
+    <div class="cm-meta">
+      <button id="cm-at-btn" type="button" class="cm-at" title="Usar a posição atual da gravação">Em <strong id="cm-at" class="num">0:00</strong></button>
+      <span id="cm-as" class="muted" hidden>como <strong id="cm-as-name"></strong> <button id="cm-as-change" type="button" class="linkish">mudar</button></span>
+    </div>
+    <label id="cm-namerow" class="field cm-name"><span>O teu nome</span><input id="cm-name" type="text" maxlength="40" autocomplete="name" placeholder="Para a banda saber quem comentou"></label>
+    <div class="cm-row">
+      <textarea id="cm-text" rows="2" maxlength="1000" placeholder="O que achas deste ponto?" aria-label="Comentário"></textarea>
+      <button id="cm-send" type="submit" class="btn primary">Enviar</button>
+    </div>
+    <p id="cm-status" class="cp-note" aria-live="polite"></p>
+  </form>
+</dialog>
+
 <dialog id="trash" class="sheet" aria-labelledby="tr-h">
   <div class="sheet-head">
     <h2 id="tr-h">Apagados</h2>
@@ -322,6 +373,6 @@
 <div id="toast" class="toast" role="status" hidden></div>
 
 <script src="config.js?v=7"></script>
-<script src="app.js?v=11"></script>
+<script src="app.js?v=12"></script>
 </body>
 </html>

@@ -33,20 +33,23 @@
     <li><strong>Endereço de email da tua conta Google.</strong> Quando entras com Google, a app recebe o teu email para mostrar com que conta estás ligado e para te registar como utilizador (ver abaixo).</li>
     <li><strong>Registo de utilizadores.</strong> No primeiro acesso, e depois no máximo uma vez por dia, a app regista-te no Firebase Authentication (um serviço da Google). Ficam guardados o teu email, o identificador da tua conta Google, a data de inscrição e a data do último acesso. Serve só para sabermos quem usa a app e, se for preciso, avisar de mudanças importantes.</li>
     <li><strong>Gravações e nomes.</strong> As gravações, os nomes das bandas, dos ensaios e das músicas ficam no <em>teu</em> Google Drive, em pastas criadas pela app. Não são copiados para nenhum outro sítio. A compressão de áudio é feita no teu próprio aparelho.</li>
+    <li><strong>Membros da banda.</strong> O dono de uma banda pode adicionar membros pelo email da conta Google. O email fica guardado no Cloud Firestore do Firebase (um serviço da Google), na lista de membros dessa banda, e a pasta da banda no Drive é partilhada com esse email. Quando um membro entra, a app recebe o nome e o email da conta Google dele e regista-o no Firebase Authentication, sem pedir acesso ao Drive dele. O dono pode remover membros a qualquer momento.</li>
+    <li><strong>Comentários.</strong> Os comentários escritos numa gravação (o texto, o segundo da gravação, o nome indicado e a data) ficam no Cloud Firestore, para a banda os ver. Só o dono e os membros dessa banda os veem. Cada pessoa pode apagar os seus e o dono pode apagar qualquer um.</li>
     <li><strong>Dados guardados no aparelho.</strong> O browser guarda localmente preferências (por exemplo a banda aberta), a sessão Google durante cerca de uma hora e os links da banda que abriste. Podes apagá-los limpando os dados do site no browser.</li>
   </ul>
-  <p>Quem só ouve através de um link da banda ou de um link "ouve isto" não entra com conta nenhuma e não fica registado.</p>
+  <p>Quem só ouve através de um link "ouve isto" não entra com conta nenhuma e não fica registado.</p>
 
   <h2>Acesso ao Google Drive</h2>
   <p>A app pede apenas a permissão <code>drive.file</code>: só consegue ver e alterar as pastas e ficheiros que ela própria criou ou que carregaste através dela. Não vê o resto do teu Drive.</p>
   <p>O uso de informação recebida das APIs da Google cumpre a <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">Google API Services User Data Policy</a>, incluindo os requisitos de uso limitado (Limited Use). Os dados não são vendidos, não são usados para publicidade e não são partilhados com terceiros.</p>
 
   <h2>Partilha</h2>
-  <p>Quando crias um <strong>link da banda</strong> ou um link <strong>"ouve isto"</strong>, a app marca essa pasta ou gravação no teu Drive como "qualquer pessoa com o link pode ver". Quem tiver o link pode ouvir e descarregar, mas não alterar. Podes desligar cada link na app a qualquer momento.</p>
+  <p>Quando adicionas membros a uma banda, a app marca a pasta dessa banda no teu Drive como "qualquer pessoa com o link pode ver" e partilha-a com o email de cada membro. Os endereços das gravações só são mostrados aos membros. Quem tiver acesso pode ouvir e descarregar, mas não alterar. Quando removes o último membro, a pasta volta a ser privada.</p>
+  <p>Quando crias um link <strong>"ouve isto"</strong>, a app marca essa gravação como "qualquer pessoa com o link pode ver". Podes desligar cada link na app a qualquer momento.</p>
 
   <h2>Serviços de terceiros</h2>
   <ul>
-    <li>Google (login, Google Drive e Firebase Authentication), segundo a <a href="https://policies.google.com/privacy" rel="noopener">política de privacidade da Google</a>.</li>
+    <li>Google (login, Google Drive, Firebase Authentication e Cloud Firestore), segundo a <a href="https://policies.google.com/privacy" rel="noopener">política de privacidade da Google</a>.</li>
     <li>GitHub Pages, onde a app está alojada.</li>
     <li>Google Fonts, para os tipos de letra.</li>
   </ul>

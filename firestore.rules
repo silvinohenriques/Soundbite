@@ -1,0 +1,64 @@
+// Regras do Cloud Firestore da Soundbite: membros da banda, lista de ensaios e comentários.
+// Copiar tudo para Firebase > Firestore Database > Regras e carregar em Publicar (ver GUIA.md, "Banda e comentários").
+//
+// bands/<id da pasta da banda no Drive>          { ownerUid, ownerEmail, name }  criado pela app do dono
+// bands/<id>/members/<email em minúsculas>       { email, added }                 quem faz parte da banda
+// bands/<id>/private/index                       { json, updated }                lista de ensaios e gravações
+// bands/<id>/comments/*                          { trackId, t, text, author, uid, created }
+//
+// Só o dono e os membros (com a conta Google do email adicionado) leem a banda e comentam.
+// Só o dono muda a lista de membros e a lista de ensaios. Cada um apaga os seus comentários; o dono apaga qualquer um.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function google() { return signedIn() && request.auth.token.firebase.sign_in_provider == 'google.com'; }
+    function bandDoc(band) { return get(/databases/$(database)/documents/bands/$(band)); }
+    function isOwner(band) { return signedIn() && bandDoc(band).data.ownerUid == request.auth.uid; }
+    function isMember(band) {
+      return google() && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/bands/$(band)/members/$(request.auth.token.email.lower()));
+    }
+    function canSee(band) { return isOwner(band) || isMember(band); }
+
+    match /bands/{band} {
+      // resource == null: a app do dono pergunta se a banda já existe antes de a criar.
+      allow get: if resource == null || (signedIn() && resource.data.ownerUid == request.auth.uid) || isMember(band);
+      allow create: if google()
+        && request.resource.data.keys().hasOnly(['ownerUid', 'ownerEmail', 'name'])
+        && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if signedIn() && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.keys().hasOnly(['ownerUid', 'ownerEmail', 'name']);
+
+      match /members/{email} {
+        allow get, list: if canSee(band);
+        allow create, update: if isOwner(band)
+          && email == email.lower()
+          && request.resource.data.keys().hasOnly(['email', 'added'])
+          && request.resource.data.email == email;
+        allow delete: if isOwner(band);
+      }
+
+      match /private/{doc} {
+        allow get: if canSee(band);
+        allow write: if isOwner(band);
+      }
+
+      match /comments/{comment} {
+        allow get, list: if canSee(band);
+        allow create: if canSee(band)
+          && request.resource.data.keys().hasOnly(['trackId', 't', 'text', 'author', 'uid', 'created'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.trackId is string && request.resource.data.trackId.size() > 0 && request.resource.data.trackId.size() <= 100
+          && request.resource.data.t is number && request.resource.data.t >= 0 && request.resource.data.t < 86400
+          && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 1000
+          && request.resource.data.author is string && request.resource.data.author.size() > 0 && request.resource.data.author.size() <= 40
+          && request.resource.data.created is timestamp
+          && request.resource.data.created > request.time - duration.value(1, 'd')
+          && request.resource.data.created < request.time + duration.value(1, 'd');
+        allow delete: if signedIn() && (resource.data.uid == request.auth.uid || isOwner(band));
+      }
+    }
+  }
+}
