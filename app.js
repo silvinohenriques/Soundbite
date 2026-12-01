@@ -1931,16 +1931,11 @@
       }).requestAccessToken({ prompt: 'select_account' });
     });
   }
-  // O id do projeto Firebase vem de config.js ou é perguntado ao próprio Firebase com a chave (uma vez por aparelho).
+  // O id do projeto Firebase (firebaseProjectId em config.js). Perguntar ao Firebase pela chave não serve: devolve o
+  // número do projeto, e o Firestore só aceita o id ("soundbite-283d3").
   async function fbProject() {
-    if (CFG.firebaseProjectId) return CFG.firebaseProjectId;
-    const c = store.get('fbProject'); if (c) return c;
-    const res = await fetch(`${IDT}/projects?key=${encodeURIComponent(FB_KEY)}`);
-    if (!res.ok) throw await driveError(res);
-    const j = await res.json();
-    if (!j.projectId) throw new Error('Não foi possível saber o projeto do Firebase.');
-    store.set('fbProject', j.projectId);
-    return j.projectId;
+    if (!CFG.firebaseProjectId) throw new Error('Falta o ID do projeto Firebase (firebaseProjectId em config.js).');
+    return CFG.firebaseProjectId;
   }
   const fsBase = async () => `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(await fbProject())}/databases/(default)/documents`;
   const bandPath = async (band) => `${await fsBase()}/bands/${encodeURIComponent(band)}`;
