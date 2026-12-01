@@ -356,3 +356,45 @@ body.listen-mode { padding-bottom: 0; }
 .mb-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .mb-item:last-child { border-bottom: 0; }
 .mb-email { overflow-wrap: anywhere; min-width: 0; }
+
+/* Ecrã de entrada (antes do login): escuro, como o ecrã de carregamento. */
+.gate { position: fixed; inset: 0; z-index: 15; overflow-y: auto; background: #171A21; color: #ECEEF3; display: flex; flex-direction: column; text-align: center;
+  padding: max(40px, calc(env(safe-area-inset-top, 0px) + 24px)) var(--gutter-r) max(28px, calc(env(safe-area-inset-bottom, 0px) + 20px)) var(--gutter-l); }
+.gate > * { width: 100%; max-width: 420px; margin-inline: auto; }
+.gate a { color: #F0A53A; }
+.gate-on .top { visibility: hidden; }
+.gate-on .toast { background: #ECEEF3; color: #171A21; }
+.gt-wm { font: 800 3rem/1 var(--f-display); letter-spacing: -.03em; color: #F0A53A; white-space: nowrap; }
+.gt-i { position: relative; display: inline-block; }
+.gt-i::after { content: ""; position: absolute; left: 50%; top: .03em; width: .25em; height: .25em; margin-left: -.125em; border-radius: 50%; background: #E5484D; }
+.gt-hero { flex: 1 0 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; padding-block: 24px; }
+.gt-hero h2 { margin: 0; font: inherit; }
+.gt-hero .gt-mark { width: 148px; height: 148px; }
+.gt-lead { margin: 0; max-width: 290px; font-size: 1.06rem; line-height: 1.5; color: #9BA2B2; }
+.gt-actions { display: flex; flex-direction: column; gap: 12px; }
+.gt-google, .gt-ghost { min-height: 54px; border-radius: 14px; font: 600 1rem var(--f-body); display: flex; align-items: center; justify-content: center; gap: 12px; cursor: pointer; padding: 0 18px; }
+.gt-google { border: 0; background: #FFFFFF; color: #171A21; }
+.gt-google .g-logo { width: 20px; height: 20px; flex: none; }
+.gt-ghost { border: 1px solid #3A404D; background: transparent; color: #ECEEF3; font-weight: 500; }
+.gt-google:focus-visible, .gt-ghost:focus-visible { outline: 2px solid #F0A53A; outline-offset: 2px; }
+.gt-join { text-align: left; font-size: .9rem; color: #9BA2B2; }
+.gt-join label { display: block; margin-bottom: 8px; }
+.gt-join div { display: flex; gap: 8px; }
+.gt-join input { flex: 1; min-width: 0; min-height: 48px; padding: 0 12px; border-radius: 12px; border: 1px solid #3A404D; background: #222630; color: #ECEEF3; font-size: 1rem; }
+.gt-join .gt-ghost { min-height: 48px; }
+.gt-legal { margin: 6px 0 0; font-size: .78rem; line-height: 1.5; color: #9BA2B2; }
+.gt-brand { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.gt-brand .gt-mark { width: 34px; height: 30px; }
+.gt-brand .gt-wm { font-size: 1.4rem; }
+.gt-mid { flex: 1 0 auto; display: flex; flex-direction: column; justify-content: center; gap: 20px; padding-block: 24px; text-align: left; }
+.gt-card { background: #222630; border: 1px solid #2A2F3A; border-radius: 22px; padding: 24px 22px; display: flex; flex-direction: column; gap: 12px; }
+.gt-eyebrow { font-size: .8rem; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: #F0A53A; }
+.gt-card h2 { margin: 0; font: 800 2.4rem/1.05 var(--f-display); letter-spacing: -.02em; overflow-wrap: anywhere; }
+.gt-card p { margin: 0; font-size: .95rem; line-height: 1.5; color: #9BA2B2; }
+.gt-card strong { color: #ECEEF3; }
+.gt-bars { display: flex; align-items: flex-end; gap: 4px; height: 36px; margin-top: 4px; }
+.gt-bars i { flex: 1 1 0; border-radius: 999px; background: #F0A53A; }
+.gt-feats { list-style: none; margin: 0; padding: 0 4px; display: flex; flex-direction: column; gap: 12px; }
+.gt-feats li { display: flex; align-items: center; gap: 12px; font-size: .95rem; }
+.gt-feats svg { width: 22px; height: 22px; flex: none; color: #F0A53A; }
+.gt-hint { margin: 0 0 4px; font-size: .9rem; line-height: 1.45; color: #9BA2B2; }
