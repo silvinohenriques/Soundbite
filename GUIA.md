@@ -73,6 +73,7 @@ Para a ter no ecrã principal:
 - **Memos de voz do iPhone:** na app Memos de voz, toca na gravação > Partilhar > **Guardar em Ficheiros**. Depois, na Soundbite, escolhe o ficheiro a partir de Ficheiros.
 - **Gravações muito longas** (mais de 1h30): a compressão precisa de bastante memória e no telemóvel pode falhar. Se acontecer, faz esse envio no computador (abrindo a app no browser) ou escolhe "Original".
 - Deixa o ecrã ligado enquanto envia.
+- **Vários takes da mesma música:** se deres a uma gravação um nome que já existe nesse ensaio (ao carregar ou no lápis), a app sugere logo o take seguinte, por exemplo «Maré Baixa – take 3». Basta tocar no botão para o usar; também podes guardar com o nome que escreveste.
 
 ## Várias bandas
 
