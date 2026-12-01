@@ -1474,8 +1474,18 @@
   }
   function membersError(e) {
     if (e.status === 401 && !e.needLogin) { clearSession(); return 'A sessão Google terminou. Fecha, entra outra vez e volta a tentar.'; }
-    if (e.status === 404 || e.status === 403) return 'Falta preparar o Firebase para os membros da banda (ver GUIA.md, “Banda e comentários”).';
-    return e.message || String(e);
+    return fbProblem(e);
+  }
+  // Traduz os erros do Firebase para o passo do GUIA.md ("Banda e comentários") que falta, com o texto original no fim.
+  function fbProblem(e) {
+    const m = (e && e.message) || String(e);
+    const why = /does not exist|NOT_FOUND/i.test(m) && e.status === 404 ? 'Falta criar a base de dados Firestore (passo 1 do GUIA, “Banda e comentários”).'
+      : /has not been used|is disabled|SERVICE_DISABLED/i.test(m) ? 'A Cloud Firestore API ainda não está ligada neste projeto (cria a base de dados, passo 1, ou espera uns minutos).'
+      : /API.?key|referer|API_KEY|are blocked/i.test(m) ? 'A chave do Firebase não pode usar a Cloud Firestore API (passo 4: junta-a à lista da chave).'
+      : /permission/i.test(m) || e.status === 403 ? 'As regras do Firestore não deixam (passo 2: cola as regras de firestore.rules e carrega em Publicar).'
+      : /audience|INVALID_IDP/i.test(m) ? 'O Firebase não aceita o login Google desta app (põe o ID de cliente em Authentication > Google > Lista de IDs de cliente permitidos).'
+      : e.status === 404 ? 'O Firebase não encontrou o que procurava (passo 1 do GUIA).' : '';
+    return why ? `${why} [${m}]` : m;
   }
   function renderMembers(status) {
     const n = MB.list.length;
@@ -1961,16 +1971,11 @@
       }).requestAccessToken({ prompt: 'select_account' });
     });
   }
-  // O id do projeto Firebase vem de config.js ou é perguntado ao próprio Firebase com a chave (uma vez por aparelho).
+  // O id do projeto Firebase (firebaseProjectId em config.js). Perguntar ao Firebase pela chave não serve: devolve o
+  // número do projeto, e o Firestore só aceita o id ("soundbite-283d3").
   async function fbProject() {
-    if (CFG.firebaseProjectId) return CFG.firebaseProjectId;
-    const c = store.get('fbProject'); if (c) return c;
-    const res = await fetch(`${IDT}/projects?key=${encodeURIComponent(FB_KEY)}`);
-    if (!res.ok) throw await driveError(res);
-    const j = await res.json();
-    if (!j.projectId) throw new Error('Não foi possível saber o projeto do Firebase.');
-    store.set('fbProject', j.projectId);
-    return j.projectId;
+    if (!CFG.firebaseProjectId) throw new Error('Falta o ID do projeto Firebase (firebaseProjectId em config.js).');
+    return CFG.firebaseProjectId;
   }
   const fsBase = async () => `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(await fbProject())}/databases/(default)/documents`;
   const bandPath = async (band) => `${await fsBase()}/bands/${encodeURIComponent(band)}`;
@@ -2060,10 +2065,7 @@
       CM.band = band; CM.list = out; CM.loaded = true; CM.off = false;
     } catch (e) {
       CM.off = true;
-      CM.offMsg = e.status === 404 || (e.status === 403 && !READONLY)
-        ? 'Os comentários ainda não estão ligados: falta criar a base de dados no Firebase (ver GUIA.md, “Banda e comentários”).'
-        : e.status === 403 ? 'Não tens acesso aos comentários desta banda.'
-        : 'Não foi possível carregar os comentários. ' + e.message;
+      CM.offMsg = e.status === 403 && READONLY ? 'Não tens acesso aos comentários desta banda.' : 'Os comentários não carregaram. ' + fbProblem(e);
     }
     render(); renderComments();
   }

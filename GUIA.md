@@ -192,7 +192,8 @@ Os membros e os comentários precisam de uma base de dados Cloud Firestore no me
 2. Separador **Regras**: apaga o que lá está, cola o conteúdo do ficheiro `firestore.rules` deste repositório e carrega em **Publicar**.
 3. **Authentication > Método de início de sessão**: confirma que o **Google** está ligado (já estava, para o registo). O **Anónimo** não é preciso: se o ligaste, desliga-o.
 4. Se restringiste a chave *Browser key (auto created by Firebase)* a uma lista de APIs, junta **Cloud Firestore API** à lista.
-5. Abre a app como dono uma vez: ela regista a banda e a lista de ensaios no Firestore. Depois adiciona os membros.
+5. Em `config.js`, `firebaseProjectId` tem de ser o **ID do projeto** Firebase (Definições do projeto > Geral; aqui é `soundbite-283d3`), não o número.
+6. Abre a app como dono uma vez: ela regista a banda e a lista de ensaios no Firestore. Depois adiciona os membros.
 
 Até isto estar feito, a app diz que falta preparar o Firebase e o resto funciona como antes. Atenção: o link da banda antigo (sem login) deixa de funcionar com esta versão; os membros passam a entrar com a conta Google.
 
