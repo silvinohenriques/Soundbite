@@ -263,6 +263,9 @@ body.listen-mode { padding-bottom: 0; }
 .trash-link { display: flex; align-items: center; gap: 8px; margin: 18px auto 8px; padding: 8px 14px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font-size: .88rem; }
 .trash-link:hover { background: var(--surface-2); }
 .trash-link[hidden] { display: none; }
+.usage { margin: 22px 0 0; text-align: center; color: var(--muted); font-size: .8rem; }
+.usage[hidden] { display: none; }
+.usage:not([hidden]) + .trash-link { margin-top: 4px; }
 .tr-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .tr-list li { display: flex; align-items: center; gap: 10px; padding: 10px 0; }
 .tr-list li + li { border-top: 1px solid var(--line); }
