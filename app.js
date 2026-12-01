@@ -1471,7 +1471,7 @@
     // Topo: só o logótipo e o lettering "soundbite" (como no ecrã de arranque: âmbar, com a pinta do i vermelha).
     const ty = story ? 130 : 90, ls = story ? 84 : 72, wx = M + ls + 24, wy = ty + ls / 2;
     if (clLogo.complete && clLogo.naturalWidth) ctx.drawImage(clLogo, M, ty, ls, ls);
-    const ws = story ? 56 : 50;
+    const ws = story ? 44 : 40;
     ctx.font = `800 ${ws}px ${display}`; ctx.textBaseline = 'middle'; ctx.fillStyle = '#F0A53A';
     ctx.fillText('soundb\u0131te', wx, wy);
     const ix = wx + ctx.measureText('soundb').width + ctx.measureText('\u0131').width / 2;
