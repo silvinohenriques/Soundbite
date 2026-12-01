@@ -514,21 +514,10 @@
     const total = S.rehearsals.reduce((a, r) => a + r.tracks.length, 0);
     $('#summary').textContent = S.loading ? 'A carregar…' : (!DEMO && S.needLogin) ? 'Sem sessão iniciada' : S.denied ? 'Sem acesso' : `${S.rehearsals.length} ${S.rehearsals.length === 1 ? 'ensaio' : 'ensaios'} · ${total} ${total === 1 ? 'gravação' : 'gravações'}`;
 
+    gate(!DEMO && !(S.loading && !S.rehearsals.length) && (S.needLogin || (READONLY && S.denied)));
     if (S.loading && !S.rehearsals.length) { list.innerHTML = '<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>'; return; }
-    if (READONLY && !DEMO && (S.needLogin || S.denied)) {
-      const named = bandName() !== 'Soundbite', known = named ? esc(bandName()) : 'esta banda';
-      list.innerHTML = S.needLogin
-        ? `<div class="empty"><h2>Entra para ouvir os ensaios ${named ? 'de ' + known : 'da banda'}</h2><p>Usa a conta Google com o email que deste ao dono da banda. Só precisas de entrar uma vez neste telemóvel.</p><p><button class="btn primary" data-action="member-login">Entrar com Google</button></p>
-          <p class="legal muted">A app só fica a saber o teu nome e email, não mexe no teu Drive. <a href="privacidade.html">Política de privacidade</a></p></div>`
-        : `<div class="empty"><h2>Ainda não tens acesso a ${known}</h2><p>A conta <strong>${esc((fb && fb.email) || '')}</strong> não está na lista de membros. Pede ao dono da banda para te adicionar com este email, ou entra com outra conta.</p><p><button class="btn primary" data-action="member-login">Entrar com outra conta</button> <button class="btn" data-action="refresh">Tentar outra vez</button></p></div>`;
-      return;
-    }
-    if (!DEMO && S.needLogin) {
-      list.innerHTML = `<div class="empty"><h2>Entra com a tua conta Google</h2><p>As gravações estão numa pasta privada do teu Google Drive.</p><p><button class="btn primary" data-action="login">Entrar com Google</button></p>
-        <p class="legal muted">Ao entrar, o teu email fica registado como utilizador da Soundbite. <a href="privacidade.html">Política de privacidade</a></p>
-        <form class="join" id="join-form"><p>Fazes parte da banda? Abre o link que te enviaram, ou cola-o aqui:</p><div><input id="join-link" type="url" placeholder="https://…?banda=…" autocomplete="off"><button class="btn" type="submit">Abrir</button></div></form></div>`;
-      return;
-    }
+    if (READONLY && !DEMO && (S.needLogin || S.denied)) { list.innerHTML = gateInvite(); return; }
+    if (!DEMO && S.needLogin) { list.innerHTML = gateEntry(); return; }
     if (!DEMO && S.noFolder) {
       list.innerHTML = `<div class="empty"><h2>Ainda não tens nenhuma banda</h2><p>A app cria no teu Drive uma pasta privada para os ensaios da banda. Mais tarde podes juntar outras bandas.</p><p><button class="btn primary" data-action="create">Criar a primeira banda</button></p></div>`;
       return;
@@ -679,6 +668,59 @@
   $('#pl-next').addEventListener('click', () => step(1));
   $('#pl-prev').addEventListener('click', () => step(-1));
 
+  // Ecrã de entrada (antes do login): ocupa o ecrã todo, em fundo escuro como o de carregamento.
+  const GOOGLE_G = '<svg class="g-logo" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
+  const WAVE = '<svg class="gt-mark" viewBox="80 100 350 300" aria-hidden="true"><g fill="#F0A53A"><rect x="92" y="226" width="36" height="76" rx="18"/><rect x="148" y="170" width="36" height="188" rx="18"/><rect x="204" y="118" width="36" height="292" rx="18"/><rect x="260" y="186" width="36" height="156" rx="18"/><rect x="316" y="208" width="36" height="174" rx="18"/><rect x="372" y="218" width="36" height="92" rx="18"/></g><circle cx="334" cy="164" r="22" fill="#E5484D"/></svg>';
+  const WORDMARK = '<span class="gt-wm">soundb<span class="gt-i">ı</span>te</span>';
+  const PRIVACY = '<a href="privacidade.html">Política de privacidade</a>';
+  let gateShown = false;
+  function gate(on) {
+    if (on === gateShown) return;
+    gateShown = on;
+    document.body.classList.toggle('gate-on', on);
+    const m = document.querySelector('meta[name="theme-color"]');
+    if (m) { if (!m.dataset.light) m.dataset.light = m.content; m.content = on ? '#171A21' : m.dataset.light; }
+  }
+  function gateEntry() {
+    return `<section class="gate gate-entry" aria-labelledby="gt-title">
+      <div class="gt-hero">${WAVE}<h2 id="gt-title" aria-label="Soundbite">${WORDMARK}</h2>
+        <p class="gt-lead">Os ensaios da banda, todos no mesmo sítio. Ouve, comenta e partilha.</p></div>
+      <div class="gt-actions">
+        <button class="gt-google" data-action="login">${GOOGLE_G}<span>Entrar com Google</span></button>
+        <button class="gt-ghost" type="button" data-action="join-toggle" aria-expanded="false" aria-controls="join-form">Tenho um link de uma banda</button>
+        <form class="gt-join" id="join-form" hidden><label for="join-link">Cola aqui o link que te enviaram</label><div><input id="join-link" type="url" placeholder="https://…?banda=…" autocomplete="off"><button class="gt-ghost" type="submit">Abrir</button></div></form>
+        <p class="gt-legal">Ao entrar, o teu email fica registado como utilizador da Soundbite. ${PRIVACY}</p>
+      </div></section>`;
+  }
+  function gateInvite() {
+    const named = bandName() !== 'Soundbite', band = named ? esc(bandName()) : 'A tua banda';
+    const bars = [8, 14, 22, 16, 28, 34, 24, 14, 30, 36, 26, 18, 10, 20, 28, 34, 22, 12, 8, 16, 24, 30, 20, 12, 8, 14, 10, 6]
+      .map((h) => `<i style="height:${h}px"></i>`).join('');
+    const top = `<div class="gt-brand">${WAVE}${WORDMARK}</div>`;
+    if (S.denied) {
+      return `<section class="gate gate-invite" aria-labelledby="gt-title">${top}
+        <div class="gt-mid"><div class="gt-card"><span class="gt-eyebrow">Sem acesso</span><h2 id="gt-title">${band}</h2>
+          <p>A conta <strong>${esc((fb && fb.email) || '')}</strong> não está na lista de membros. Pede ao dono da banda para te adicionar com este email, ou entra com outra conta.</p></div></div>
+        <div class="gt-actions"><button class="gt-google" data-action="member-login">${GOOGLE_G}<span>Entrar com outra conta</span></button>
+          <button class="gt-ghost" type="button" data-action="refresh">Tentar outra vez</button></div></section>`;
+    }
+    return `<section class="gate gate-invite" aria-labelledby="gt-title">${top}
+      <div class="gt-mid">
+        <div class="gt-card"><span class="gt-eyebrow">Convite</span><h2 id="gt-title">${band}</h2>
+          <p>Foste adicionado como membro. Os ensaios desta banda ficam à tua espera depois de entrares.</p>
+          <div class="gt-bars" aria-hidden="true">${bars}</div></div>
+        <ul class="gt-feats">
+          <li><svg aria-hidden="true"><use href="#i-play"/></svg>Ouvir e descarregar os ensaios</li>
+          <li><svg aria-hidden="true"><use href="#i-comment"/></svg>Comentar no segundo certo</li>
+        </ul>
+      </div>
+      <div class="gt-actions">
+        <p class="gt-hint">Usa a conta Google do email que deste ao dono da banda. Só precisas de entrar uma vez neste telemóvel.</p>
+        <button class="gt-google" data-action="member-login">${GOOGLE_G}<span>Entrar com Google</span></button>
+        <p class="gt-legal">A app só fica a saber o teu nome e email, não mexe no teu Drive. ${PRIVACY}</p>
+      </div></section>`;
+  }
+
   $('#list').addEventListener('click', (e) => {
     const st = e.target.closest('[data-song-toggle]');
     if (st) { const k = st.dataset.songToggle; S.openSongs.has(k) ? S.openSongs.delete(k) : S.openSongs.add(k); render(); return; }
@@ -688,6 +730,11 @@
     if (ac && ac.dataset.action === 'login') { signIn().then(() => load()).catch((err) => toast(err.message)); return; }
     if (ac && ac.dataset.action === 'create') { openSetup(); return; }
     if (ac && ac.dataset.action === 'refresh') { load(); return; }
+    if (ac && ac.dataset.action === 'join-toggle') {
+      const f = $('#join-form'), open = f.hidden; f.hidden = !open; ac.setAttribute('aria-expanded', String(open));
+      if (open) $('#join-link').focus();
+      return;
+    }
     if (ac && ac.dataset.action === 'member-login') { memberSignIn().then(() => load()).catch((err) => toast(err.message)); return; }
     const sh = e.target.closest('[data-share]');
     if (sh) { const [r, t] = sh.dataset.share.split('|'); openListenShare(r, t); return; }
