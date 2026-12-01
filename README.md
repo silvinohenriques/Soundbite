@@ -93,7 +93,7 @@ Para a ter no ecrã principal:
 
 ## Mais tarde: abrir à banda
 
-Quando quiseres partilhar com a banda, a app pode voltar a ter um link de acesso para os colegas. Fica para a próxima fase.
+A partilha com a banda, as várias bandas por conta e a abertura a outras bandas estão descritas no [GUIA.md](GUIA.md).
 
 ## Ficheiros
 

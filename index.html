@@ -39,6 +39,7 @@
   <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 20v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 18.5V20M10 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm10 9v-1.5a3.5 3.5 0 0 0-2.5-3.35M15 4.15a3.5 3.5 0 0 1 0 6.7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-drive" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6M12 18v-6m0 6-2.5-2.5M12 18l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 </svg>
 
@@ -47,7 +48,7 @@
     <div class="brand">
       <img class="logo" src="icons/icon.svg" alt="" width="36" height="36">
       <div>
-        <h1><button id="band-btn" class="band-btn" title="Mudar o nome da banda"><span id="band-name">Soundbite</span><svg aria-hidden="true"><use href="#i-edit"/></svg></button></h1>
+        <h1><button id="band-btn" class="band-btn" title="Trocar de banda ou mudar o nome" aria-haspopup="dialog"><span id="band-name">Soundbite</span><svg aria-hidden="true"><use href="#i-down"/></svg></button></h1>
         <p id="summary" class="muted">A carregar…</p>
       </div>
     </div>
@@ -145,16 +146,18 @@
 
 <dialog id="setup" class="sheet" aria-labelledby="setup-h">
   <div class="sheet-head">
-    <h2 id="setup-h">Ligar ao Google Drive</h2>
+    <h2 id="setup-h">Criar a tua banda</h2>
     <button id="setup-close" class="icon-btn" aria-label="Fechar">✕</button>
   </div>
   <div class="sheet-body prose">
-    <p>A app vai criar no teu Drive uma pasta privada chamada <strong>Soundbite – Ensaios</strong>. Só tu a vês.</p>
-    <p>Cada ensaio fica numa subpasta com a data, por exemplo <code>2026-11-20 · Ensaio</code>. A app só consegue mexer nesta pasta, não no resto do teu Drive.</p>
+    <label class="field"><span>Nome da banda</span><input id="setup-name" type="text" maxlength="60" autocomplete="off" enterkeyhint="done" placeholder="Por exemplo: Os Ensaios de Terça"></label>
+    <p>A app cria no teu Google Drive uma pasta privada para os ensaios desta banda. Só tu a vês, até criares o link da banda.</p>
+    <p>Cada ensaio fica numa subpasta com a data, por exemplo <code>2026-11-20 · Ensaio</code>. A app só consegue mexer no que ela própria criou, não no resto do teu Drive.</p>
+    <p class="legal muted"><a href="privacidade.html">Política de privacidade</a></p>
     <div id="setup-status"></div>
   </div>
   <div class="sheet-foot">
-    <button id="setup-go" class="btn primary wide">Criar a pasta</button>
+    <button id="setup-go" class="btn primary wide">Criar a banda</button>
   </div>
 </dialog>
 
@@ -208,19 +211,29 @@
 </dialog>
 
 <dialog id="band" class="sheet" aria-labelledby="band-h">
-  <form id="band-form" method="dialog">
-    <div class="sheet-head">
-      <h2 id="band-h">Nome da banda</h2>
-      <button id="band-close" type="button" class="icon-btn" aria-label="Fechar">✕</button>
-    </div>
-    <div class="sheet-body">
-      <label class="field"><span>Nome que aparece no topo da app</span><input id="band-input" type="text" maxlength="60" required autocomplete="off" enterkeyhint="done"></label>
-      <div id="band-status" class="muted"></div>
-    </div>
-    <div class="sheet-foot">
-      <button id="band-go" type="submit" class="btn primary wide">Guardar</button>
-    </div>
-  </form>
+  <div class="sheet-head">
+    <h2 id="band-h">As tuas bandas</h2>
+    <button id="band-close" type="button" class="icon-btn" aria-label="Fechar">✕</button>
+  </div>
+  <div class="sheet-body">
+    <ol id="band-list" class="band-list"></ol>
+    <form id="band-form" class="band-sub">
+      <label class="field"><span>Nome da banda aberta</span><input id="band-input" type="text" maxlength="60" required autocomplete="off" enterkeyhint="done"></label>
+      <button id="band-go" type="submit" class="btn">Guardar</button>
+    </form>
+    <form id="band-new-form" class="band-sub">
+      <label class="field"><span>Nova banda</span><input id="band-new-input" type="text" maxlength="60" autocomplete="off" enterkeyhint="done" placeholder="Nome da banda"></label>
+      <button id="band-new-go" type="submit" class="btn">Criar</button>
+      <p class="cp-note">Cada banda tem a sua pasta no Drive, os seus ensaios e o seu próprio link da banda.</p>
+    </form>
+    <form id="band-join" class="band-sub" hidden>
+      <label class="field"><span>Abrir outro link da banda</span><input id="band-join-input" type="url" autocomplete="off" placeholder="https://…?banda=…"></label>
+      <button type="submit" class="btn">Abrir</button>
+    </form>
+    <p id="band-owner" class="cp-note" hidden>Tens gravações tuas? <a href="./?dono">Entra com a tua conta Google</a>.</p>
+    <div id="band-status" class="muted" aria-live="polite"></div>
+    <p class="legal muted"><a href="privacidade.html">Política de privacidade</a></p>
+  </div>
 </dialog>
 
 <dialog id="share" class="sheet" aria-labelledby="sh-h">
@@ -260,7 +273,7 @@
 
 <div id="toast" class="toast" role="status" hidden></div>
 
-<script src="config.js?v=5"></script>
-<script src="app.js?v=7"></script>
+<script src="config.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>
