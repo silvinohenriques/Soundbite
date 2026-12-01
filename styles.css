@@ -283,3 +283,26 @@ body.listen-mode { padding-bottom: 0; }
 .legal { font-size: .8rem; margin-top: 14px; }
 .legal a { color: inherit; }
 #band-owner a { color: var(--accent); }
+
+/* Excerto para redes sociais */
+.clip-sheet .sheet-body { gap: 12px; }
+.cl-stage { display: grid; place-items: center; background: var(--surface-2); border-radius: 14px; padding: 10px; }
+.cl-stage canvas { display: block; max-width: 100%; height: auto; max-height: 40vh; border-radius: 10px; box-shadow: var(--shadow); }
+.cl-seg { display: flex; gap: 4px; padding: 3px; background: var(--surface-2); border-radius: 11px; }
+.cl-seg button { flex: 1; min-height: 36px; border: 0; border-radius: 8px; background: transparent; font-weight: 600; font-size: .85rem; color: var(--muted); }
+.cl-seg button[aria-checked="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.cl-seg.small { flex: 1; }
+.cl-row { display: flex; flex-direction: column; gap: 4px; }
+.cl-row.cl-inline { flex-direction: row; align-items: center; gap: 8px; }
+.cl-label { display: flex; justify-content: space-between; font-size: .82rem; color: var(--muted); }
+.cl-label strong { color: var(--ink); }
+.cl-row input[type="range"] { width: 100%; accent-color: var(--accent); height: 28px; margin: 0; }
+.cl-photo { flex: 1; cursor: pointer; min-width: 0; }
+.cl-photo span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cl-texts summary { cursor: pointer; font-size: .88rem; font-weight: 600; color: var(--muted); }
+.cl-texts label { display: flex; flex-direction: column; gap: 3px; font-size: .78rem; color: var(--muted); margin-top: 8px; }
+.cl-texts input { min-height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font-size: 16px; }
+.cl-foot { display: flex; gap: 8px; }
+.cl-foot .btn { flex: 1; min-height: 48px; text-decoration: none; color: var(--ink); }
+.cl-foot .btn.primary { flex: 2; color: var(--on-accent); }
+.cl-foot .btn:disabled { opacity: .45; }
