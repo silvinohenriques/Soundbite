@@ -494,19 +494,6 @@
     });
     return list.sort((a, b) => a.label.localeCompare(b.label, 'pt', { sensitivity: 'base', numeric: true }));
   }
-  // ---------- Takes: o mesmo nome no mesmo ensaio ----------
-  // Se uma gravação fica com um nome que já existe nesse ensaio, sugere acrescentar "take N" (o número a seguir ao maior).
-  const normName = (n) => String(n || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
-  const takeNum = (n) => { const m = String(n).match(/\b(?:take|tk)\s*\.?\s*(\d+)/i); return m ? Number(m[1]) : 1; };
-  function takeSuggestion(name, others) {
-    const k = normName(name);
-    if (!k || !others.some((o) => normName(o) === k)) return null;
-    const sk = songKey(name);
-    const n = Math.max(takeNum(name), ...others.filter((o) => songKey(o) === sk).map(takeNum)) + 1;
-    return `${songLabel(name)} – take ${n}`;
-  }
-  const takeHint = (s) => s ? `<span>Já há uma gravação com este nome neste ensaio.</span><button type="button" class="btn small" data-take-use="${esc(s)}">Usar “${esc(s)}”</button>` : '';
-
   function renderSongs(list) {
     list.innerHTML = `<section class="month">${songGroups().map((g) => {
       const open = S.openSongs.has(g.key);
@@ -747,7 +734,6 @@
     $('#rn-name').value = t.name;
     const opts = S.rehearsals.filter((x) => !x.loose || x === r);
     $('#rn-reh').innerHTML = opts.map((x) => `<option value="${esc(x.id)}"${x === r ? ' selected' : ''}>${esc(rehLabel(x))}</option>`).join('');
-    syncRenameTake();
     $('#rn-status').textContent = '';
     $('#rn-go').disabled = false;
     $('#rn-delete').disabled = false;
@@ -755,15 +741,6 @@
     $('#rn-size-val').textContent = [fmtSize(t.size) || 'tamanho desconhecido', t.profile && PROFILES[t.profile] ? PROFILES[t.profile].label : ''].filter(Boolean).join(' · ');
     rnDlg.showModal();
   }
-  function syncRenameTake() {
-    if (!renaming) return;
-    const dest = S.rehearsals.find((x) => x.id === $('#rn-reh').value) || renaming.r;
-    const s = takeSuggestion($('#rn-name').value.trim(), dest.tracks.filter((x) => x !== renaming.t).map((x) => x.name));
-    $('#rn-take').innerHTML = takeHint(s); $('#rn-take').hidden = !s;
-  }
-  $('#rn-name').addEventListener('input', syncRenameTake);
-  $('#rn-reh').addEventListener('change', syncRenameTake);
-  $('#rn-take').addEventListener('click', (e) => { const b = e.target.closest('[data-take-use]'); if (b) { $('#rn-name').value = b.dataset.takeUse; syncRenameTake(); } });
   $('#rn-close').addEventListener('click', () => rnDlg.close());
   $('#rn-delete').addEventListener('click', async () => {
     if (!renaming) return;
@@ -2214,7 +2191,6 @@
     $('#up-list').innerHTML = up.files.map((f) => `
       <li class="up-item${f.skip ? ' skipped' : ''}" data-id="${f.id}">
         <input class="song" type="text" data-song="${f.id}" value="${esc(f.song)}" placeholder="Nome da música" aria-label="Nome da música" maxlength="120" autocomplete="off"${f.state === 'ready' || f.state === 'error' ? '' : ' disabled'}>
-        <div class="take-hint" data-take="${f.id}" hidden></div>
         <span class="name">${esc(f.file.name)}</span>
         <span class="size num">${f.result ? `${fmtSize(f.file.size)} → <strong>${fmtSize(f.result.size)}</strong>` : `${fmtSize(f.file.size)}${f.duration ? ' · ' + fmtDur(f.duration) : ''}`}</span>
         ${f.state !== 'ready' ? `<div class="bar"><i style="width:${Math.round((f.pct || 0) * 100)}%"></i></div>` : ''}
@@ -2222,24 +2198,8 @@
         ${f.dup && f.state === 'ready' ? `<div class="dup"><span>${esc(dupText(f))}${f.skip ? ' Não vai ser enviado.' : ''}</span><button class="btn" data-dup="${f.id}">${f.skip ? 'Enviar na mesma' : 'Não enviar'}</button></div>` : ''}
         ${DEMO && f.state === 'done' && f.track ? `<button class="btn listen" data-listen="${f.id}">Ouvir resultado</button>` : ''}
       </li>`).join('');
-    syncUploadTakes();
-  }
-  // Nomes repetidos no ensaio para onde vão as gravações (o que já está no Drive e as outras desta mesma leva).
-  function syncUploadTakes() {
-    const date = $('#up-date').value, title = ($('#up-title').value || 'Ensaio').trim().toLowerCase();
-    const r = S.rehearsals.find((x) => !x.loose && x.date === date && x.title.toLowerCase() === title);
-    const existing = r ? r.tracks.map((x) => x.name) : [];
-    up.files.forEach((f, i) => {
-      const el = document.querySelector(`[data-take="${f.id}"]`); if (!el) return;
-      const editable = (f.state === 'ready' || f.state === 'error') && !f.skip;
-      const before = up.files.slice(0, i).filter((x) => !x.skip).map((x) => x.song);
-      const s = editable ? takeSuggestion((f.song || '').trim(), existing.concat(before)) : null;
-      el.innerHTML = takeHint(s); el.hidden = !s;
-    });
   }
   $('#up-list').addEventListener('click', (e) => {
-    const tk = e.target.closest('[data-take-use]');
-    if (tk) { const f = up.files.find((x) => x.id === tk.closest('[data-take]').dataset.take); if (f) { f.song = tk.dataset.takeUse; renderUpList(); } return; }
     const d = e.target.closest('[data-dup]');
     if (d) { const f = up.files.find((x) => x.id === d.dataset.dup); if (f) { f.skip = !f.skip; renderUpList(); syncGo(); } return; }
     const b = e.target.closest('[data-listen]'); if (!b) return;
@@ -2249,7 +2209,7 @@
 
   $('#up-list').addEventListener('input', (e) => {
     const i = e.target.closest('[data-song]'); if (!i) return;
-    const f = up.files.find((x) => x.id === i.dataset.song); if (f) { f.song = i.value; syncUploadTakes(); }
+    const f = up.files.find((x) => x.id === i.dataset.song); if (f) f.song = i.value;
   });
   // Se já há um ensaio nesse dia, sugere o mesmo nome, para as músicas novas irem para lá.
   let titleTouched = false;
@@ -2258,8 +2218,8 @@
     const r = S.rehearsals.find((x) => !x.loose && x.date === $('#up-date').value);
     $('#up-title').value = r ? r.title : '';
   }
-  $('#up-date').addEventListener('change', () => { suggestTitle(); syncUploadTakes(); });
-  $('#up-title').addEventListener('input', () => { titleTouched = !!$('#up-title').value; syncUploadTakes(); });
+  $('#up-date').addEventListener('change', suggestTitle);
+  $('#up-title').addEventListener('input', () => { titleTouched = !!$('#up-title').value; });
 
   function syncGo() {
     const go = $('#up-go');
