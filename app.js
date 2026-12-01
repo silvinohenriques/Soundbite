@@ -975,6 +975,15 @@
   function renderTrashLink() {
     const b = $('#btn-trash');
     b.hidden = READONLY || S.loading || (!DEMO && (S.needLogin || S.noFolder));
+    // Espaço ocupado pelas gravações desta banda (os apagados contam à parte, porque ainda ocupam espaço no Drive).
+    const u = $('#usage');
+    const tracks = S.rehearsals.flatMap((r) => r.tracks);
+    const bytes = tracks.reduce((a, t) => a + (t.size || 0), 0);
+    u.hidden = b.hidden || !tracks.length;
+    if (!u.hidden) {
+      const extra = trashInfo && trashInfo.bytes ? ` (${fmtSize(bytes + trashInfo.bytes)} com os apagados)` : '';
+      u.textContent = `${tracks.length} ${tracks.length === 1 ? 'gravação ocupa' : 'gravações ocupam'} ${fmtSize(bytes) || '0 kB'} no teu Drive${extra}`;
+    }
     $('#trash-label').textContent = trashInfo && trashInfo.n
       ? `Apagados · ${trashInfo.n} ${trashInfo.n === 1 ? 'gravação' : 'gravações'}, ${fmtSize(trashInfo.bytes)}` : 'Apagados';
   }
