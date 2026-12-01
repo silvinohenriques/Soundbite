@@ -260,6 +260,7 @@
         callback: async (r) => {
           if (r.error) return rej(new Error('Login cancelado ou recusado.'));
           accessToken = r.access_token; tokenExp = Date.now() + Number(r.expires_in || 3600) * 1000; saveSession();
+          store.set('loggedOut', null);
           try {
             const me = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers: { Authorization: 'Bearer ' + accessToken } }).then((x) => x.json());
             userEmail = me.email || ''; store.set('email', userEmail);
@@ -269,7 +270,9 @@
         },
         error_callback: (e) => rej(new Error(e && e.type === 'popup_closed' ? 'A janela de login foi fechada.' : 'Não foi possível entrar com Google.'))
       });
-      tokenClient.requestAccessToken({ prompt: '', login_hint: userEmail || undefined });
+      // Depois de terminar sessão pergunta qual conta usar, para se poder entrar com outra.
+      const pick = store.get('loggedOut') === '1';
+      tokenClient.requestAccessToken(pick ? { prompt: 'select_account' } : { prompt: '', login_hint: userEmail || undefined });
     });
   }
   // Registo de utilizadores: entra no Firebase Authentication com o mesmo login Google. O Firebase guarda só o email,
@@ -502,7 +505,7 @@
     $('#demo-banner').hidden = !DEMO;
     $('#btn-upload').hidden = READONLY || (!DEMO && (S.needLogin || S.noFolder));
     $('#btn-share').hidden = READONLY || (!DEMO && (S.needLogin || S.noFolder));
-    $('#band-btn').disabled = !DEMO && !READONLY && (S.needLogin || !bands.length);
+    $('#band-btn').disabled = !DEMO && !READONLY && S.needLogin; // com sessão abre sempre (nem que seja só para terminar sessão)
     $('#band-btn').title = READONLY ? 'Trocar de banda' : 'Trocar de banda ou mudar o nome';
     renderTrashLink();
     const list = $('#list');
@@ -1243,12 +1246,13 @@
       return `<li><button type="button" class="band-row${cur ? ' current' : ''}" data-band="${esc(b.id)}" aria-current="${cur}">
         <span class="band-dot" aria-hidden="true"></span><span class="band-row-name">${esc(b.name || (cur ? bandName() : 'Banda'))}</span>${cur ? '<span class="muted">aberta</span>' : ''}</button></li>`;
     }).join('');
-    $('#band-form').hidden = READONLY;
+    $('#band-form').hidden = READONLY || !folderId;
     $('#band-new-form').hidden = READONLY;
     $('#band-join').hidden = !READONLY;
     $('#band-owner').hidden = !READONLY;
-    $('#band-me').hidden = !(READONLY && fb && fb.email);
-    $('#band-me-email').textContent = (fb && fb.email) || '';
+    const me = READONLY ? (fb && fb.email) || '' : (hasToken() || fb) ? userEmail || (fb && fb.email) || '' : '';
+    $('#band-me').hidden = DEMO || MODE === 'listen' || !(READONLY ? fb : hasToken() || fb);
+    $('#band-me-email').textContent = me || 'a tua conta Google';
     $('#band-input').value = bandName();
   }
   $('#band-btn').addEventListener('click', () => {
@@ -1259,7 +1263,16 @@
     bandDlg.showModal();
   });
   $('#band-close').addEventListener('click', () => bandDlg.close());
-  $('#band-logout').addEventListener('click', () => { saveFb(null); store.set('author', null); bandDlg.close(); CM.list = []; load(); });
+  // Terminar sessão: esquece neste telemóvel o login Google (Drive) e o do Firebase e volta ao ecrã de entrada.
+  // Não revoga a autorização da app na conta Google, para não perder o acesso às gravações já carregadas.
+  $('#band-logout').addEventListener('click', () => {
+    if (!confirm('Terminar sessão neste telemóvel?')) return;
+    clearSession();
+    ['fb.owner', 'fb.band', 'author', 'email', 'folderId', 'bandName', 'bands', 'origFolder', 'delFolder'].forEach((k) => store.set(k, null));
+    try { Object.keys(localStorage).filter((k) => /^sb\.(fsIndex|bandDoc|registered)\./.test(k)).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* ignora */ }
+    store.set('loggedOut', '1');
+    location.replace(location.pathname);
+  });
 
   function switchBand(id) {
     if (id === folderId) { bandDlg.close(); return; }

@@ -342,6 +342,9 @@ body.listen-mode { padding-bottom: 0; }
 .cm-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: .85rem; }
 .cm-at { border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 99px; min-height: 30px; padding: 0 12px; font: inherit; }
 .cm-at strong { color: var(--accent); }
+.band-me { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--line); }
+.band-me[hidden] { display: none; }
+.band-me .cp-note { overflow-wrap: anywhere; }
 .linkish { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; text-decoration: underline; }
 .cm-row { display: flex; gap: 8px; align-items: flex-end; }
 .cm-row textarea { flex: 1; min-width: 0; min-height: 44px; max-height: 30vh; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: 1rem; resize: vertical; }
