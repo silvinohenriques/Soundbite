@@ -89,7 +89,7 @@ Até aqui a app estava em modo de **Teste** na Google, que só deixa entrar os e
 
 ### A. Política de privacidade (já está na app)
 
-A política está em <https://silvinohenriques.github.io/Soundbite/privacidade.html> e tem ligação no ecrã de entrada. O email de contacto é provisório (`soundbite@example.org`): tem de ser trocado por um email real antes do lançamento nas lojas.
+A política está em <https://silvinohenriques.github.io/Soundbite/privacidade.html> e tem ligação no ecrã de entrada. O email de contacto é `soundbite-suporte@googlegroups.com` (um Grupo Google, para não expor o email pessoal). É também este o email de suporte a pôr no ecrã de consentimento OAuth.
 
 ### B. Registo de utilizadores com o Firebase (gratuito)
 
