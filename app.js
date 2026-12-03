@@ -517,7 +517,7 @@
     gate(!DEMO && !(S.loading && !S.rehearsals.length) && (S.needLogin || (READONLY && S.denied)));
     if (S.loading && !S.rehearsals.length) { list.innerHTML = '<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>'; return; }
     if (READONLY && !DEMO && (S.needLogin || S.denied)) { list.innerHTML = gateInvite(); return; }
-    if (!DEMO && S.needLogin) { list.innerHTML = gateEntry(); return; }
+    if (!DEMO && S.needLogin) { list.innerHTML = S.driveInfo ? gateDrive() : gateEntry(); return; }
     if (!DEMO && S.noFolder) {
       list.innerHTML = `<div class="empty"><h2>Ainda não tens nenhuma banda</h2><p>A app cria no teu Drive uma pasta privada para os ensaios da banda. Mais tarde podes juntar outras bandas.</p><p><button class="btn primary" data-action="create">Criar a primeira banda</button></p></div>`;
       return;
@@ -692,6 +692,27 @@
         <p class="gt-legal">Ao entrar, o teu email fica registado como utilizador da Soundbite. ${PRIVACY}</p>
       </div></section>`;
   }
+  // Antes do primeiro login do dono: explica o que a permissão do Drive deixa fazer, porque o aviso da Google é genérico
+  // ("ver, editar, criar e apagar ficheiros do Google Drive") e assusta. Só aparece uma vez neste telemóvel.
+  function gateDrive() {
+    const top = `<div class="gt-brand">${WAVE}${WORDMARK}</div>`;
+    return `<section class="gate gate-invite gate-drive" aria-labelledby="gt-title">${top}
+      <div class="gt-mid">
+        <div class="gt-card"><span class="gt-eyebrow">Antes de entrar</span><h2 id="gt-title">O teu Drive continua teu</h2>
+          <p>As gravações ficam guardadas no teu Google Drive, em pastas que o Soundbite cria com o nome <strong>Soundbite – …</strong></p></div>
+        <ul class="gt-feats">
+          <li><svg aria-hidden="true"><use href="#i-folder"/></svg>O Soundbite só vê as pastas e os ficheiros que ele próprio cria.</li>
+          <li><svg aria-hidden="true"><use href="#i-lock"/></svg>Nunca vê, altera nem apaga os teus outros ficheiros.</li>
+          <li><svg aria-hidden="true"><use href="#i-undo"/></svg>Podes retirar o acesso quando quiseres, na tua conta Google.</li>
+        </ul>
+      </div>
+      <div class="gt-actions">
+        <p class="gt-hint">A seguir, a Google mostra um aviso genérico de acesso ao Drive. É a permissão mais restrita que a Google tem, e cobre só os ficheiros do Soundbite.</p>
+        <button class="gt-google" data-action="login-go">${GOOGLE_G}<span>Continuar com Google</span></button>
+        <button class="gt-ghost" type="button" data-action="gate-back">Voltar</button>
+        <p class="gt-legal">${PRIVACY}</p>
+      </div></section>`;
+  }
   function gateInvite() {
     const named = bandName() !== 'Soundbite', band = named ? esc(bandName()) : 'A tua banda';
     const bars = [8, 14, 22, 16, 28, 34, 24, 14, 30, 36, 26, 18, 10, 20, 28, 34, 22, 12, 8, 16, 24, 30, 20, 12, 8, 14, 10, 6]
@@ -727,7 +748,13 @@
     const tg = e.target.closest('[data-toggle]');
     if (tg) { const id = tg.dataset.toggle; S.open.has(id) ? S.open.delete(id) : S.open.add(id); render(); return; }
     const ac = e.target.closest('[data-action]');
-    if (ac && ac.dataset.action === 'login') { signIn().then(() => load()).catch((err) => toast(err.message)); return; }
+    // Primeiro login neste telemóvel: mostra antes o ecrã que explica a permissão do Drive.
+    if (ac && ac.dataset.action === 'login' && !store.get('driveInfo')) { S.driveInfo = true; render(); window.scrollTo(0, 0); return; }
+    if (ac && (ac.dataset.action === 'login' || ac.dataset.action === 'login-go')) {
+      signIn().then(() => { store.set('driveInfo', '1'); S.driveInfo = false; load(); }).catch((err) => toast(err.message));
+      return;
+    }
+    if (ac && ac.dataset.action === 'gate-back') { S.driveInfo = false; render(); return; }
     if (ac && ac.dataset.action === 'create') { openSetup(); return; }
     if (ac && ac.dataset.action === 'refresh') { load(); return; }
     if (ac && ac.dataset.action === 'join-toggle') {
