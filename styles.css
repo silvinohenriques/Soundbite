@@ -397,4 +397,7 @@ body.listen-mode { padding-bottom: 0; }
 .gt-feats { list-style: none; margin: 0; padding: 0 4px; display: flex; flex-direction: column; gap: 12px; }
 .gt-feats li { display: flex; align-items: center; gap: 12px; font-size: .95rem; }
 .gt-feats svg { width: 22px; height: 22px; flex: none; color: #F0A53A; }
+.gate-drive .gt-card h2 { font-size: 2rem; }
+.gate-drive .gt-feats li { align-items: flex-start; line-height: 1.45; }
+.gate-drive .gt-feats svg { margin-top: 1px; }
 .gt-hint { margin: 0 0 4px; font-size: .9rem; line-height: 1.45; color: #9BA2B2; }
