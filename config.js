@@ -8,7 +8,7 @@ window.SOUNDBITE_CONFIG = {
   googleClientId: "1049895800962-d4mhu4te1j9ft0g2g3s6rntpgbs6oa6l.apps.googleusercontent.com",
 
   // Chave da API (do mesmo projeto Google Cloud), só para os links da banda e "ouve isto", que abrem sem login.
-  // Restringe-a a https://silvinohenriques.github.io/* e à Google Drive API (ver GUIA.md).
+  // Restringe-a a https://soundbite.moondrafts.dev/* e à Google Drive API (ver GUIA.md).
   googleApiKey: "AIzaSyBzJTJUgIn5yuHTTQ7fMPYyZo_OtkWW3ok",
 
   // Chave da API web do Firebase (projeto Firebase ligado ao mesmo projeto Google Cloud), para o registo de utilizadores.
