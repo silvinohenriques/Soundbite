@@ -1,0 +1,10 @@
+# Chave de assinatura Android e ficheiros gerados pelo Bubblewrap: nunca vão para o repositório (o site é público).
+*.keystore
+*.jks
+*.aab
+*.apk
+*.idsig
+twa/*
+!twa/twa-manifest.json
+!twa/LEIA-ME.md
+!twa/assetlinks-modelo.json
