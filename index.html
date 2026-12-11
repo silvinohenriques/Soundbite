@@ -236,6 +236,12 @@
       <button id="band-new-go" type="submit" class="btn">Criar</button>
       <p class="cp-note">Cada banda tem a sua pasta no Drive, os seus ensaios e o seu próprio link da banda.</p>
     </form>
+    <div id="band-upsell" class="band-sub plan-upsell" hidden>
+      <p><strong>Mais bandas é do plano Banda.</strong></p>
+      <p class="cp-note">No plano grátis tens 1 banda tua, com tudo o que a app faz. Ser membro das bandas de outros não tem limite.</p>
+      <button id="band-upsell-go" type="button" class="btn primary">Ver o plano Banda</button>
+    </div>
+    <button id="band-plan" type="button" class="plan-badge" hidden>✓ Plano Banda</button>
     <form id="band-join" class="band-sub" hidden>
       <label class="field"><span>Abrir outro link da banda</span><input id="band-join-input" type="url" autocomplete="off" placeholder="https://…?banda=…"></label>
       <button type="submit" class="btn">Abrir</button>
@@ -244,6 +250,28 @@
     <p id="band-owner" class="cp-note" hidden>Tens gravações tuas? <a href="./?dono">Entra com a tua conta Google</a>.</p>
     <div id="band-status" class="muted" aria-live="polite"></div>
     <p class="legal muted"><a href="privacidade.html">Política de privacidade</a></p>
+  </div>
+</dialog>
+
+<!-- Plano Banda: o plano pago. Por agora só explica e junta à lista de espera (o pagamento liga-se mais tarde). -->
+<dialog id="plan" class="sheet" aria-labelledby="plan-h">
+  <div class="sheet-head">
+    <h2 id="plan-h">Plano Banda</h2>
+    <button id="plan-close" type="button" class="icon-btn" aria-label="Fechar">✕</button>
+  </div>
+  <div class="sheet-body">
+    <p id="plan-have" class="banner" hidden>Tens o plano Banda. Obrigado por apoiares a Soundbite!</p>
+    <p class="cp-note">O essencial da Soundbite é grátis e continua a ser: uma banda tua com ensaios, membros, comentários e excertos, sem anúncios.</p>
+    <ul class="plan-list">
+      <li><strong>Mais bandas na mesma conta</strong><span>Todas as bandas e projetos em que tocas, cada um com a sua pasta no Drive, os seus membros e o seu link.</span></li>
+      <li><strong>Avisos de gravação nova <em class="plan-soon">brevemente</em></strong><span>A banda sabe logo que há um ensaio novo para ouvir.</span></li>
+      <li><strong>Cópia de segurança noutro serviço <em class="plan-soon">brevemente</em></strong><span>As gravações ficam guardadas também fora do Google Drive.</span></li>
+    </ul>
+    <p class="cp-note">Um só plano, sem extras pagos à peça. O áudio é teu: a Soundbite não o analisa nem o usa para nada.</p>
+    <p id="plan-status" class="cp-note" aria-live="polite"></p>
+  </div>
+  <div class="sheet-foot">
+    <button id="plan-wait" type="button" class="btn primary wide">Avisa-me quando abrir</button>
   </div>
 </dialog>
 
