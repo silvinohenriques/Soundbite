@@ -401,3 +401,4 @@ body.listen-mode { padding-bottom: 0; }
 .gate-drive .gt-feats li { align-items: flex-start; line-height: 1.45; }
 .gate-drive .gt-feats svg { margin-top: 1px; }
 .gt-hint { margin: 0 0 4px; font-size: .9rem; line-height: 1.45; color: #9BA2B2; }
+.band-sub .band-where { grid-column: 1 / -1; }

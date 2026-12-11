@@ -197,9 +197,35 @@ Os membros e os comentários precisam de uma base de dados Cloud Firestore no me
 
 Até isto estar feito, a app diz que falta preparar o Firebase e o resto funciona como antes. Atenção: o link da banda antigo (sem login) deixa de funcionar com esta versão; os membros passam a entrar com a conta Google.
 
+## Dropbox: guardar uma banda no Dropbox em vez do Google Drive
+
+Cada banda escolhe onde ficam as gravações: no **Google Drive** (como até aqui) ou no **Dropbox** de quem a cria. A escolha aparece ao criar a banda (primeira banda ou "Nova banda" no menu do nome da banda). A conta continua a ser a Google: o login, os membros e os comentários não mudam.
+
+Como fica no Dropbox:
+- A app usa uma "App folder": só vê a pasta `Apps/<nome da app>` do Dropbox, como o `drive.file` no Drive.
+- Lá dentro há uma pasta por banda, uma subpasta `AAAA-MM-DD · Nome` por ensaio, e as pastas `Apagados` e `Originais`.
+- Cada banda tem um ficheiro `.soundbite.json` com a duração, a qualidade e os links de cada gravação (o Dropbox não guarda propriedades nos ficheiros). Não o apagues.
+- Os membros ouvem pelo link partilhado de cada gravação, criado quando adicionas o primeiro membro (e para gravações novas, a partir daí). Remover o último membro desliga todos os links.
+- "Ouve isto" usa o mesmo link. "Desligar este link" cria um link novo para os membros e o antigo deixa de funcionar.
+- Comprimir substitui o ficheiro no mesmo sítio (o link mantém-se). As versões antigas ficam no histórico do Dropbox, que não conta para o espaço ocupado.
+
+### Criar a app na Dropbox App Console (uma vez só, cerca de 5 minutos)
+
+1. Vai a <https://www.dropbox.com/developers/apps> e entra com a tua conta Dropbox. Carrega em **Create app**.
+2. **Choose an API**: *Scoped access*. **Choose the type of access**: *App folder*. **Name your app**: por exemplo `Soundbite` (se estiver ocupado, `Soundbite Moondrafts`). É o nome da pasta em `Apps/`.
+3. No separador **Permissions**, marca: `account_info.read`, `files.metadata.write`, `files.metadata.read`, `files.content.write`, `files.content.read`, `sharing.write`, `sharing.read`. Carrega em **Submit** no fundo da página.
+4. No separador **Settings**:
+   - **OAuth 2 > Redirect URIs**: junta `https://soundbite.moondrafts.dev/` (com a barra no fim) e carrega em **Add**.
+   - **Allow public clients (Implicit Grant & PKCE)**: *Allow*.
+   - Copia o **App key** (o App secret não é preciso nem deve ir para a app).
+5. Cola o App key em `config.js`, em `dropboxAppKey`.
+
+Enquanto a app estiver em *Development*, só a tua conta Dropbox se consegue ligar. Para outras pessoas: **Settings > Development users > Enable additional users** (até 500). Quando 50 contas se ligarem, a Dropbox dá duas semanas para pedir a aprovação para produção (**Apply for production**); sem isso, contas novas deixam de se conseguir ligar.
+
 ## Ficheiros
 
 - `index.html`, `styles.css`, `app.js`: a app.
+- `dropbox.js`: a ligação ao Dropbox (login e pedidos à API).
 - `config.js`: as tuas definições.
 - `privacidade.html`: a política de privacidade.
 - `firestore.rules`: as regras de segurança dos comentários, para colar no Firebase.
