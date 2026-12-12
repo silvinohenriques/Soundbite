@@ -1,0 +1,13 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "dev.moondrafts.soundbite",
+      "sha256_cert_fingerprints": [
+        "IMPRESSAO_DIGITAL_DA_CHAVE_DE_ASSINATURA_DA_GOOGLE_PLAY",
+        "IMPRESSAO_DIGITAL_DA_TUA_CHAVE_DE_UPLOAD"
+      ]
+    }
+  }
+]
