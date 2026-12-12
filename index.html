@@ -144,7 +144,7 @@
     </fieldset>
     <p id="up-note" class="cp-note" hidden></p>
     <div class="keep-box" id="up-keepbox">
-      <label class="keep"><input type="checkbox" id="up-keep" data-keep> <span><strong>Guardar uma cópia do original</strong><br><span class="muted">Na pasta “Soundbite – Originais” do teu Drive. Só tu a vês.</span></span></label>
+      <label class="keep"><input type="checkbox" id="up-keep" data-keep> <span><strong>Guardar uma cópia do original</strong><br><span class="muted">Na pasta dos originais do teu <span class="where">Drive</span>. Só tu a vês.</span></span></label>
       <div class="orig-info"><span class="muted" data-orig-info></span><button type="button" class="btn small" data-orig-clear hidden>Esvaziar</button></div>
     </div>
   </div>
@@ -160,8 +160,9 @@
   </div>
   <div class="sheet-body prose">
     <label class="field"><span>Nome da banda</span><input id="setup-name" type="text" maxlength="60" autocomplete="off" enterkeyhint="done" placeholder="Por exemplo: Os Ensaios de Terça"></label>
-    <p>A app cria no teu Google Drive uma pasta privada para os ensaios desta banda. Só tu a vês, até criares o link da banda.</p>
-    <p>Cada ensaio fica numa subpasta com a data, por exemplo <code>2026-11-20 · Ensaio</code>. A app só consegue mexer no que ela própria criou, não no resto do teu Drive.</p>
+    <label class="field" id="setup-where-row" hidden><span>Guardar as gravações no</span><select id="setup-where"><option value="drive">Google Drive</option><option value="dropbox">Dropbox</option></select></label>
+    <p>A app cria no teu <span class="setup-where-name">Google Drive</span> uma pasta privada para os ensaios desta banda. Só tu a vês, até adicionares membros.</p>
+    <p>Cada ensaio fica numa subpasta com a data, por exemplo <code>2026-11-20 · Ensaio</code>. A app só consegue mexer no que ela própria criou, não no resto do teu <span class="setup-where-name">Google Drive</span>.</p>
     <p class="legal muted"><a href="privacidade.html">Política de privacidade</a></p>
     <div id="setup-status"></div>
   </div>
@@ -182,10 +183,10 @@
       <div id="cp-profiles" class="profile-grid"></div>
     </fieldset>
     <div class="keep-box" id="cp-keepbox">
-      <label class="keep"><input type="checkbox" id="cp-keep" data-keep> <span><strong>Guardar uma cópia do original</strong><br><span class="muted">Na pasta “Soundbite – Originais” do teu Drive. Só tu a vês.</span></span></label>
+      <label class="keep"><input type="checkbox" id="cp-keep" data-keep> <span><strong>Guardar uma cópia do original</strong><br><span class="muted">Na pasta dos originais do teu <span class="where">Drive</span>. Só tu a vês.</span></span></label>
       <div class="orig-info"><span class="muted" data-orig-info></span><button type="button" class="btn small" data-orig-clear hidden>Esvaziar</button></div>
     </div>
-    <p class="cp-note">O ficheiro é substituído no mesmo sítio do Drive, por isso os links que já enviaste continuam a funcionar. <span id="cp-warn">Sem a cópia, a versão antiga é apagada e não dá para voltar atrás.</span></p>
+    <p class="cp-note">O ficheiro é substituído no mesmo sítio do <span class="where">Drive</span>, por isso os links que já enviaste continuam a funcionar. <span id="cp-warn">Sem a cópia, a versão antiga é apagada e não dá para voltar atrás.</span></p>
     <div id="cp-bar" class="cp-bar" hidden><span></span></div>
     <p id="cp-status" class="cp-note" aria-live="polite"></p>
   </div>
@@ -205,7 +206,7 @@
       <div id="rn-take" class="take" hidden></div>
       <label class="field"><span>Ensaio</span><select id="rn-reh"></select></label>
       <div id="rn-size" class="rn-size">
-        <span><span class="muted">Tamanho no Drive</span><br><strong id="rn-size-val" class="num"></strong></span>
+        <span><span class="muted">Tamanho no <span class="where">Drive</span></span><br><strong id="rn-size-val" class="num"></strong></span>
         <button id="rn-compress" type="button" class="btn">Comprimir…</button>
       </div>
       <div id="rn-status" class="muted"></div>
@@ -234,7 +235,8 @@
     <form id="band-new-form" class="band-sub">
       <label class="field"><span>Nova banda</span><input id="band-new-input" type="text" maxlength="60" autocomplete="off" enterkeyhint="done" placeholder="Nome da banda"></label>
       <button id="band-new-go" type="submit" class="btn">Criar</button>
-      <p class="cp-note">Cada banda tem a sua pasta no Drive, os seus ensaios e o seu próprio link da banda.</p>
+      <label class="field band-where" id="band-new-where-row" hidden><span>Guardar no</span><select id="band-new-where"><option value="drive">Google Drive</option><option value="dropbox">Dropbox</option></select></label>
+      <p class="cp-note">Cada banda tem a sua pasta (no Google Drive ou no Dropbox), os seus ensaios e o seu próprio link da banda.</p>
     </form>
     <div id="band-upsell" class="band-sub plan-upsell" hidden>
       <p><strong>Mais bandas é do plano Banda.</strong></p>
@@ -246,6 +248,7 @@
       <label class="field"><span>Abrir outro link da banda</span><input id="band-join-input" type="url" autocomplete="off" placeholder="https://…?banda=…"></label>
       <button type="submit" class="btn">Abrir</button>
     </form>
+    <div id="band-dbx" class="band-me" hidden><p class="cp-note" id="band-dbx-txt"></p><button id="band-dbx-btn" type="button" class="btn">Ligar Dropbox</button></div>
     <div id="band-me" class="band-me" hidden><p class="cp-note">Entraste como <strong id="band-me-email"></strong></p><button id="band-logout" type="button" class="btn danger">Terminar sessão</button></div>
     <p id="band-owner" class="cp-note" hidden>Tens gravações tuas? <a href="./?dono">Entra com a tua conta Google</a>.</p>
     <div id="band-status" class="muted" aria-live="polite"></div>
@@ -393,7 +396,7 @@
     <button id="tr-close" type="button" class="icon-btn" aria-label="Fechar">✕</button>
   </div>
   <div class="sheet-body">
-    <p class="cp-note">As gravações apagadas ficam na pasta “Soundbite – Apagados” do teu Drive. Não aparecem na app nem com o link da banda. <strong>Recuperar</strong> volta a pô-las no ensaio de onde saíram.</p>
+    <p class="cp-note">As gravações apagadas ficam na pasta dos apagados do teu <span class="where">Drive</span>. Não aparecem na app nem com o link da banda. <strong>Recuperar</strong> volta a pô-las no ensaio de onde saíram.</p>
     <ol id="tr-list" class="tr-list"></ol>
     <p id="tr-status" class="cp-note" aria-live="polite"></p>
   </div>
@@ -404,7 +407,8 @@
 
 <div id="toast" class="toast" role="status" hidden></div>
 
-<script src="config.js?v=8"></script>
-<script src="app.js?v=14"></script>
+<script src="config.js?v=10"></script>
+<script src="dropbox.js?v=1"></script>
+<script src="app.js?v=15"></script>
 </body>
 </html>

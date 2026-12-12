@@ -17,5 +17,9 @@ window.SOUNDBITE_CONFIG = {
 
   // ID do projeto Firebase (Firebase > Definições do projeto > Geral > ID do projeto), para a base de dados Firestore
   // dos membros da banda e dos comentários.
-  firebaseProjectId: "soundbite-283d3"
+  firebaseProjectId: "soundbite-283d3",
+
+  // App key da app criada na Dropbox App Console (tipo "App folder"), para guardar bandas no Dropbox.
+  // Vazio = só Google Drive. Ver GUIA.md, "Dropbox".
+  dropboxAppKey: "11trmdklaryumun"
 };

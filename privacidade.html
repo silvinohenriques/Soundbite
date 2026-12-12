@@ -43,13 +43,17 @@
   <p>A app pede apenas a permissão <code>drive.file</code>: só consegue ver e alterar as pastas e ficheiros que ela própria criou ou que carregaste através dela. Não vê o resto do teu Drive.</p>
   <p>O uso de informação recebida das APIs da Google cumpre a <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">Google API Services User Data Policy</a>, incluindo os requisitos de uso limitado (Limited Use). Os dados não são vendidos, não são usados para publicidade e não são partilhados com terceiros.</p>
 
+  <h2>Acesso ao Dropbox (opcional)</h2>
+  <p>Se escolheres guardar uma banda no Dropbox, a app pede acesso só à sua própria pasta (<code>Apps/Soundbite</code>, tipo "App folder"): não vê o resto do teu Dropbox. Lá ficam as gravações dessa banda e um ficheiro <code>.soundbite.json</code> com os nomes, durações e links. A ligação fica guardada só no teu aparelho e podes desligá-la na app ou nas definições da tua conta Dropbox.</p>
+
   <h2>Partilha</h2>
-  <p>Quando adicionas membros a uma banda, a app marca a pasta dessa banda no teu Drive como "qualquer pessoa com o link pode ver" e partilha-a com o email de cada membro. Os endereços das gravações só são mostrados aos membros. Quem tiver acesso pode ouvir e descarregar, mas não alterar. Quando removes o último membro, a pasta volta a ser privada.</p>
+  <p>Quando adicionas membros a uma banda, a app marca a pasta dessa banda no teu Drive como "qualquer pessoa com o link pode ver" e partilha-a com o email de cada membro. Os endereços das gravações só são mostrados aos membros. Quem tiver acesso pode ouvir e descarregar, mas não alterar. Quando removes o último membro, a pasta volta a ser privada. Nas bandas guardadas no Dropbox, a app cria um link partilhado (só ver) para cada gravação, que só é mostrado aos membros; remover o último membro desliga todos esses links.</p>
   <p>Quando crias um link <strong>"ouve isto"</strong>, a app marca essa gravação como "qualquer pessoa com o link pode ver". Podes desligar cada link na app a qualquer momento.</p>
 
   <h2>Serviços de terceiros</h2>
   <ul>
     <li>Google (login, Google Drive, Firebase Authentication e Cloud Firestore), segundo a <a href="https://policies.google.com/privacy" rel="noopener">política de privacidade da Google</a>.</li>
+    <li>Dropbox, só para quem escolhe guardar uma banda no Dropbox, segundo a <a href="https://www.dropbox.com/privacy" rel="noopener">política de privacidade da Dropbox</a>.</li>
     <li>GitHub Pages, onde a app está alojada.</li>
     <li>Google Fonts, para os tipos de letra.</li>
   </ul>
