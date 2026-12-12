@@ -21,5 +21,5 @@ window.SOUNDBITE_CONFIG = {
 
   // App key da app criada na Dropbox App Console (tipo "App folder"), para guardar bandas no Dropbox.
   // Vazio = só Google Drive. Ver GUIA.md, "Dropbox".
-  dropboxAppKey: ""
+  dropboxAppKey: "11trmdklaryumun"
 };
