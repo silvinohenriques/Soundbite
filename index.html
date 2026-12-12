@@ -40,7 +40,7 @@
   <symbol id="i-drive" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6M12 18v-6m0 6-2.5-2.5M12 18l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-  <symbol id="i-clip" viewBox="0 0 24 24"><rect x="5" y="2.5" width="14" height="19" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 10v4m3-6v8m3-5v2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="18" cy="5" r="2.8"/><circle cx="6" cy="12" r="2.8"/><circle cx="18" cy="19" r="2.8"/><path d="M8.5 10.7l7-4.4M8.5 13.3l7 4.4"/></g></symbol>
   <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="9.5" r="1.8" fill="currentColor"/><path d="m4 18 5-5 3.5 3.5L15 14l5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
   <symbol id="i-comment" viewBox="0 0 24 24"><path d="M20 12.5a7.5 7.5 0 0 1-11.06 6.6L4 20.5l1.4-4.6A7.5 7.5 0 1 1 20 12.5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 11h6m-6 3h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
@@ -236,6 +236,12 @@
       <button id="band-new-go" type="submit" class="btn">Criar</button>
       <p class="cp-note">Cada banda tem a sua pasta no Drive, os seus ensaios e o seu próprio link da banda.</p>
     </form>
+    <div id="band-upsell" class="band-sub plan-upsell" hidden>
+      <p><strong>Mais bandas é do plano Banda.</strong></p>
+      <p class="cp-note">No plano grátis tens 1 banda tua, com tudo o que a app faz. Ser membro das bandas de outros não tem limite.</p>
+      <button id="band-upsell-go" type="button" class="btn primary">Ver o plano Banda</button>
+    </div>
+    <button id="band-plan" type="button" class="plan-badge" hidden>✓ Plano Banda</button>
     <form id="band-join" class="band-sub" hidden>
       <label class="field"><span>Abrir outro link da banda</span><input id="band-join-input" type="url" autocomplete="off" placeholder="https://…?banda=…"></label>
       <button type="submit" class="btn">Abrir</button>
@@ -244,6 +250,28 @@
     <p id="band-owner" class="cp-note" hidden>Tens gravações tuas? <a href="./?dono">Entra com a tua conta Google</a>.</p>
     <div id="band-status" class="muted" aria-live="polite"></div>
     <p class="legal muted"><a href="privacidade.html">Política de privacidade</a></p>
+  </div>
+</dialog>
+
+<!-- Plano Banda: o plano pago. Por agora só explica e junta à lista de espera (o pagamento liga-se mais tarde). -->
+<dialog id="plan" class="sheet" aria-labelledby="plan-h">
+  <div class="sheet-head">
+    <h2 id="plan-h">Plano Banda</h2>
+    <button id="plan-close" type="button" class="icon-btn" aria-label="Fechar">✕</button>
+  </div>
+  <div class="sheet-body">
+    <p id="plan-have" class="banner" hidden>Tens o plano Banda. Obrigado por apoiares a Soundbite!</p>
+    <p class="cp-note">O essencial da Soundbite é grátis e continua a ser: uma banda tua com ensaios, membros, comentários e excertos, sem anúncios.</p>
+    <ul class="plan-list">
+      <li><strong>Mais bandas na mesma conta</strong><span>Todas as bandas e projetos em que tocas, cada um com a sua pasta no Drive, os seus membros e o seu link.</span></li>
+      <li><strong>Avisos de gravação nova <em class="plan-soon">brevemente</em></strong><span>A banda sabe logo que há um ensaio novo para ouvir.</span></li>
+      <li><strong>Cópia de segurança noutro serviço <em class="plan-soon">brevemente</em></strong><span>As gravações ficam guardadas também fora do Google Drive.</span></li>
+    </ul>
+    <p class="cp-note">Um só plano, sem extras pagos à peça. O áudio é teu: a Soundbite não o analisa nem o usa para nada.</p>
+    <p id="plan-status" class="cp-note" aria-live="polite"></p>
+  </div>
+  <div class="sheet-foot">
+    <button id="plan-wait" type="button" class="btn primary wide">Avisa-me quando abrir</button>
   </div>
 </dialog>
 

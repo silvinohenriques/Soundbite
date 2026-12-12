@@ -401,3 +401,15 @@ body.listen-mode { padding-bottom: 0; }
 .gate-drive .gt-feats li { align-items: flex-start; line-height: 1.45; }
 .gate-drive .gt-feats svg { margin-top: 1px; }
 .gt-hint { margin: 0 0 4px; font-size: .9rem; line-height: 1.45; color: #9BA2B2; }
+
+/* Plano Banda */
+.plan-upsell { display: block; border-top: 0; background: var(--accent-soft); border-radius: 12px; padding: 12px 14px; }
+.plan-upsell p { margin: 0 0 8px; }
+.plan-badge { display: inline-block; margin-top: 12px; border: 0; background: var(--accent-soft); color: var(--accent); font: inherit; font-size: .8rem; font-weight: 600; border-radius: 999px; padding: 4px 10px; cursor: pointer; }
+.plan-list { list-style: none; margin: 14px 0; padding: 0; display: grid; gap: 12px; }
+.plan-list li { display: grid; gap: 2px; padding-left: 26px; position: relative; }
+.plan-list li::before { content: '✓'; position: absolute; left: 0; top: 0; color: var(--accent); font-weight: 700; }
+.plan-list span { color: var(--muted); font-size: .9rem; }
+.plan-soon { font-style: normal; font-size: .72rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 1px 7px; margin-left: 4px; vertical-align: 1px; }
+.plan-badge[hidden] { display: none; }
+.plan-upsell .btn { margin-top: 4px; }

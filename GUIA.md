@@ -205,6 +205,17 @@ Os membros e os comentários precisam de uma base de dados Cloud Firestore no me
 
 Até isto estar feito, a app diz que falta preparar o Firebase e o resto funciona como antes. Atenção: o link da banda antigo (sem login) deixa de funcionar com esta versão; os membros passam a entrar com a conta Google.
 
+## Plano Banda (plano pago)
+
+O essencial é grátis com **1 banda tua** por conta. Ser membro das bandas de outros não tem limite. **Mais bandas na mesma conta** é do plano Banda (os avisos de gravação nova e a cópia de segurança noutro serviço aparecem como "brevemente"). Quem já tinha mais de uma banda continua a usá-las todas; só não cria novas.
+
+O pagamento ainda não está ligado. Por agora o botão do plano junta a pessoa a uma lista de espera.
+
+- **Regras**: depois desta versão, volta a colar `firestore.rules` em Firebase > Firestore Database > Regras e carrega em **Publicar**. Sem isso, as bandas novas não ficam registadas (sem membros nem comentários).
+- **Dar o plano a alguém** (por exemplo, a ti): Firebase > Authentication > Utilizadores, copia o **UID** da conta. Depois Firestore Database > **Iniciar coleção** `plans`, ID do documento = esse UID, campo `plan` (string) = `banda`. Opcional: campo `until` (timestamp) com a data em que acaba. A app só lê este documento; ninguém o consegue escrever a partir da app.
+- **Lista de espera**: Firestore Database > coleção `waitlist` (um documento por pessoa, com o email e a data).
+- O limite é verificado na app e também nas regras: cada banda registada entra em `owners/<UID>`, e as regras só deixam ter mais de uma com o plano Banda.
+
 ## Ficheiros
 
 - `index.html`, `styles.css`, `app.js`: a app.
