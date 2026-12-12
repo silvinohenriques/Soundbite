@@ -1,4 +1,4 @@
-/* Soundbite: gravações de ensaio guardadas no Google Drive, organizadas por data.
+/* Soundbite: gravações de ensaio guardadas no Google Drive (ou, por banda, no Dropbox: ver "Dropbox"), organizadas por data.
    Três modos:
    - Dono (endereço normal): entra com Google e pode carregar, mudar nomes e partilhar.
    - Banda (?banda=<id da pasta>): cada membro entra com a sua conta Google (só nome e email, sem acesso ao Drive dele)
@@ -143,7 +143,17 @@
     if (DEMO) return folderId;
     const r = await driveGet('/files', { q: `mimeType = '${FOLDER}' and appProperties has { key='soundbite' and value='root' } and trashed = false`,
       fields: 'files(id,name,createdTime,appProperties)', orderBy: 'createdTime', pageSize: '100' });
-    bands = r.files.map((f) => ({ id: f.id, name: (f.appProperties && f.appProperties.bandName) || (bands.find((b) => b.id === f.id) || {}).name || (r.files.length === 1 && store.get('bandName')) || DEFAULT_BAND }));
+    const prev = bands;
+    bands = r.files.map((f) => ({ id: f.id, name: (f.appProperties && f.appProperties.bandName) || (prev.find((b) => b.id === f.id) || {}).name || (r.files.length === 1 && store.get('bandName')) || DEFAULT_BAND }));
+    // Bandas guardadas no Dropbox (se estiver ligado). Se o Dropbox falhar, ficam as que já se conheciam.
+    if (DBX_ON && DBX.connected()) {
+      let dbxList = null;
+      try { dbxList = await dbxListBands(); } catch (e) { console.warn('Soundbite: Dropbox', e); }
+      (dbxList || prev.filter((b) => isDbx(b.id))).forEach((b) => {
+        const old = prev.find((x) => x.id === b.id);
+        bands.push(Object.assign({}, b, old && old.name ? { name: old.name } : {}));
+      });
+    } else prev.filter((b) => isDbx(b.id)).forEach((b) => bands.push(b));
     bands.sort((a, b) => a.name.localeCompare(b.name, 'pt', { sensitivity: 'base' }));
     store.set('bands', JSON.stringify(bands));
     // Pastas antigas (de antes de haver várias bandas) podem não ter o nome guardado no Drive: guarda-o agora, uma vez.
@@ -191,13 +201,16 @@
   let bandPublic = null; // null = ainda não se sabe
   function indexData() {
     return { v: 1, bandName: bandName(), rehearsals: S.rehearsals.map((r) => ({ id: r.id, date: r.date, title: r.title, loose: !!r.loose,
-      tracks: r.tracks.map((t) => ({ id: t.id, name: t.name, file: t.file, size: t.size, duration: t.duration, profile: t.profile, mime: t.mime, link: t.link })) })) };
+      tracks: r.tracks.map((t) => ({ id: t.id, name: t.name, file: t.file, size: t.size, duration: t.duration, profile: t.profile, mime: t.mime, link: t.link, ...(t.url ? { url: t.url } : {}) })) })) };
   }
   async function syncIndex(force) {
     if (DEMO || READONLY || !folderId || !hasToken() || !FB_KEY) return;
     const fid = folderId; // se entretanto se trocar de banda, para aqui
     try {
       await claimBand(fid);
+      if (fid !== folderId) return;
+      // Dropbox: com membros, cada gravação precisa do seu link (as novas, ou as que vieram de fora da app).
+      if (dbxBand(fid) && dbxMeta[fid] && dbxMeta[fid].shared && S.rehearsals.some((r) => r.tracks.some((t) => !t.url))) await dbxShareBand(true);
       if (fid !== folderId) return;
       const body = JSON.stringify(indexData());
       if (force || store.get('fsIndex.' + fid) !== body) { await writeBandIndex(fid, body); store.set('fsIndex.' + fid, body); }
@@ -318,6 +331,7 @@
     const name = `${date} · ${title}`;
     const existing = S.rehearsals.find((r) => !r.loose && r.date === date && r.title.toLowerCase() === title.toLowerCase());
     if (existing) return existing.id;
+    if (dbxBand()) return dbxEnsureRehearsal(date, title);
     const f = await drivePost('/files?fields=id', { name, mimeType: FOLDER, parents: [folderId] });
     return f.id;
   }
@@ -345,6 +359,160 @@
     const loc = init.headers.get('Location');
     if (!loc) throw new Error('O Google Drive não devolveu o endereço de envio.');
     return xhrPut(loc, blob, onProgress);
+  }
+
+  // ---------- Dropbox ----------
+  // Cada banda escolhe onde guarda as gravações: no Google Drive (como até aqui) ou no Dropbox de quem a cria.
+  // A conta continua a ser a Google (login, membros, comentários no Firebase); o Dropbox é só o armazenamento.
+  // No Dropbox a app usa uma "App folder" (Apps/<nome da app>): cada banda é uma pasta lá dentro, com uma subpasta
+  // "AAAA-MM-DD · Nome" por ensaio, como no Drive. Pastas especiais: "Apagados" e "Originais".
+  // O Dropbox não guarda propriedades nos ficheiros, por isso cada banda tem um ficheiro .soundbite.json com o nome da
+  // banda e, por gravação (id do Dropbox, que não muda ao mudar o nome ou de pasta): duração, qualidade, tamanho do
+  // original, impressão digital, link partilhado e, se foi apagada, de onde saiu.
+  // Os membros ouvem pelo link partilhado de cada gravação (público mas impossível de adivinhar, como o "qualquer
+  // pessoa com o link" do Drive). Os links só existem enquanto a banda tem membros (ou para um "ouve isto").
+  // Os ids das bandas do Dropbox começam por "dbx-" (o id da pasta sem o "id:"); os das gravações por "id:".
+  const DBX = window.SoundbiteDropbox ? window.SoundbiteDropbox(CFG.dropboxAppKey || '', store, APP_URL) : { enabled: false, connected: () => false, email: () => '' };
+  const DBX_ON = !!DBX.enabled && !DEMO && !READONLY;
+  const isDbx = (id) => typeof id === 'string' && (id.startsWith('dbx-') || id.startsWith('id:'));
+  const dbxBand = (id = folderId) => isDbx(id);
+  const where = (id = folderId) => isDbx(id) ? 'Dropbox' : 'Drive';
+  const dbxFolderId = (band) => 'id:' + band.slice(4);
+  const dbxBandId = (fid) => 'dbx-' + fid.replace(/^id:/, '');
+  const DBX_DEL = '/Apagados', DBX_ORIG = '/Originais', DBX_META = '.soundbite.json';
+  const dbxReserved = (n) => ['apagados', 'originais'].includes(n.toLowerCase());
+  const dbxSafe = (s) => (s || '').replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, ' ').replace(/[. ]+$/, '').trim() || 'Banda';
+  const dbxPath = {}; // id → caminho no Dropbox (bandas, ensaios e gravações), preenchido ao listar
+  const dbxMeta = {}; // banda → conteúdo do .soundbite.json
+  function dbxNeed() {
+    if (!DBX.enabled) throw new Error('O Dropbox ainda não está configurado nesta app (falta dropboxAppKey em config.js).');
+    if (!DBX.connected()) { const e = new Error('Esta banda está no Dropbox. Abre o menu da banda (o nome no topo) e carrega em “Ligar Dropbox”.'); e.dbxAuth = true; throw e; }
+  }
+  async function dbxBandPath(band = folderId) {
+    const fid = dbxFolderId(band);
+    if (dbxPath[fid]) return dbxPath[fid];
+    const b = bands.find((x) => x.id === band);
+    if (b && b.path) return (dbxPath[fid] = b.path);
+    dbxNeed();
+    const m = await DBX.meta(fid);
+    if (!m) { const e = new Error('A pasta desta banda já não existe no Dropbox.'); e.dbx = true; throw e; }
+    return (dbxPath[fid] = m.path_display);
+  }
+  async function dbxListBands() {
+    const out = (await DBX.list('', false)).filter((f) => f['.tag'] === 'folder' && !dbxReserved(f.name));
+    return out.map((f) => { dbxPath[f.id] = f.path_display; return { id: dbxBandId(f.id), name: f.name, path: f.path_display, dbx: true }; });
+  }
+  async function dbxLoadMeta(band = folderId) {
+    const m = await DBX.readJSON(`${await dbxBandPath(band)}/${DBX_META}`);
+    dbxMeta[band] = Object.assign({ v: 1, bandName: '', shared: false, files: {} }, m || {});
+    if (!dbxMeta[band].files) dbxMeta[band].files = {};
+    return dbxMeta[band];
+  }
+  async function dbxSaveMeta(band = folderId) {
+    const m = dbxMeta[band] || await dbxLoadMeta(band);
+    await DBX.writeJSON(`${await dbxBandPath(band)}/${DBX_META}`, m);
+  }
+  const dbxFile = (id, band = folderId) => ((dbxMeta[band] || {}).files || {})[id] || {};
+  async function dbxSetFile(id, patch, band = folderId) {
+    const m = dbxMeta[band] || await dbxLoadMeta(band);
+    const f = Object.assign({}, m.files[id], patch);
+    Object.keys(f).forEach((k) => { if (f[k] == null || f[k] === '') delete f[k]; });
+    m.files[id] = f;
+    await dbxSaveMeta(band);
+  }
+  async function dbxCreateBand(name) {
+    dbxNeed();
+    const f = await DBX.mkdir('/' + dbxSafe(name), true);
+    dbxPath[f.id] = f.path_display;
+    const id = dbxBandId(f.id);
+    dbxMeta[id] = { v: 1, bandName: name, shared: false, files: {} };
+    await dbxSaveMeta(id);
+    const b = bands.find((x) => x.id === id);
+    if (b) Object.assign(b, { path: f.path_display, dbx: true }); else bands.push({ id, name, path: f.path_display, dbx: true });
+    return id;
+  }
+  function dbxTrack(f, meta) {
+    const ap = meta || {};
+    return { id: f.id, name: stripExt(f.name), file: f.name, size: f.size != null ? Number(f.size) : null, path: f.path_display,
+      duration: ap.duration ? Number(ap.duration) : null, profile: ap.profile || null, mime: dbxMime(f.name),
+      hash: ap.hash || null, originalSize: ap.originalSize ? Number(ap.originalSize) : null,
+      url: ap.url || '', link: ap.url || '', dbx: true };
+  }
+  function dbxMime(name) {
+    const ext = ((name || '').match(/\.([a-z0-9]{2,5})$/i) || [, ''])[1].toLowerCase();
+    return { mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', webm: 'audio/webm', aif: 'audio/aiff', aiff: 'audio/aiff', caf: 'audio/x-caf', '3gp': 'audio/3gpp', amr: 'audio/amr' }[ext] || 'audio/mpeg';
+  }
+  async function loadFromDropbox() {
+    dbxNeed();
+    const band = folderId;
+    const root = await dbxBandPath(band);
+    const meta = await dbxLoadMeta(band);
+    if (meta.bandName) rememberBandName(band, meta.bandName);
+    const all = await DBX.list(root, true);
+    const lower = root.toLowerCase();
+    const folders = all.filter((f) => f['.tag'] === 'folder' && f.path_lower.slice(0, f.path_lower.lastIndexOf('/')) === lower);
+    const files = all.filter((f) => f['.tag'] === 'file' && f.name !== DBX_META && AUDIO_EXT.test(f.name));
+    all.forEach((f) => { dbxPath[f.id] = f.path_display; });
+    const parentOf = (f) => f.path_lower.slice(0, f.path_lower.lastIndexOf('/'));
+    const list = folders.map((f) => {
+      const date = dateFromName(f.name) || todayISO();
+      const title = f.name.replace(/^\s*\d{4}-\d{2}-\d{2}\s*[·\-–—:|]*\s*/, '').trim() || 'Ensaio';
+      const tracks = files.filter((x) => parentOf(x) === f.path_lower).map((x) => dbxTrack(x, meta.files[x.id]));
+      return { id: f.id, date, title, tracks, path: f.path_display };
+    }).filter((r) => r.tracks.length);
+    const byDate = {};
+    files.filter((f) => parentOf(f) === lower).forEach((f) => {
+      const d = (meta.files[f.id] || {}).recorded || dateFromName(f.name) || (f.client_modified || f.server_modified || '').slice(0, 10) || todayISO();
+      (byDate[d] = byDate[d] || []).push(dbxTrack(f, meta.files[f.id]));
+    });
+    Object.entries(byDate).forEach(([date, tracks]) => list.push({ id: 'loose-' + date, date, title: 'Gravações soltas', tracks, loose: true, path: root }));
+    list.forEach((r) => r.tracks.sort((a, b) => a.name.localeCompare(b.name, 'pt', { numeric: true })));
+    return list;
+  }
+  async function dbxEnsureRehearsal(date, title) {
+    const existing = S.rehearsals.find((r) => !r.loose && r.date === date && r.title.toLowerCase() === title.toLowerCase());
+    if (existing) return existing.id;
+    const f = await DBX.mkdir(`${await dbxBandPath()}/${dbxSafe(`${date} · ${title}`)}`, false);
+    dbxPath[f.id] = f.path_display;
+    return f.id;
+  }
+  // Caminho da pasta de um ensaio (ou da banda, para as gravações soltas).
+  async function dbxParentPath(r) { return r.loose ? dbxBandPath() : (r.path || dbxPath[r.id] || (await DBX.meta(r.id)).path_display); }
+  async function dbxUpload(blob, name, parentId, props, onProgress) {
+    const parent = parentId.startsWith('dbx-') ? await dbxBandPath(parentId) : dbxPath[parentId] || (await DBX.meta(parentId)).path_display;
+    const f = await DBX.upload(blob, `${parent}/${name}`, 'add', onProgress);
+    dbxPath[f.id] = f.path_display;
+    await dbxSetFile(f.id, props);
+    // Se a banda já tem membros, a gravação nova precisa do seu link para eles a ouvirem.
+    if (dbxMeta[folderId] && dbxMeta[folderId].shared) await dbxLinkFor(f.id).catch(() => {});
+    return f;
+  }
+  async function dbxLinkFor(id) {
+    const cur = dbxFile(id).url;
+    if (cur) return cur;
+    const url = await DBX.link(id);
+    await dbxSetFile(id, { url });
+    return url;
+  }
+  async function dbxUnlinkFor(id) {
+    const cur = dbxFile(id).url;
+    if (!cur) return;
+    await DBX.unlink(cur);
+    await dbxSetFile(id, { url: null });
+  }
+  // Link da banda (membros): liga ou desliga os links de todas as gravações da banda.
+  async function dbxShareBand(on) {
+    const m = dbxMeta[folderId] || await dbxLoadMeta();
+    const ids = S.rehearsals.flatMap((r) => r.tracks.map((t) => t.id)).filter(isDbx);
+    if (on) {
+      m.shared = true;
+      for (const id of ids) if (!m.files[id] || !m.files[id].url) { const url = await DBX.link(id); m.files[id] = Object.assign({}, m.files[id], { url }); }
+    } else {
+      m.shared = false;
+      for (const id of Object.keys(m.files)) if (m.files[id].url) { await DBX.unlink(m.files[id].url).catch(() => {}); delete m.files[id].url; }
+    }
+    await dbxSaveMeta();
+    S.rehearsals.forEach((r) => r.tracks.forEach((t) => { if (t.dbx) { t.url = t.link = (m.files[t.id] || {}).url || ''; } }));
   }
 
   // ---------- Demonstração ----------
@@ -419,7 +587,7 @@
         S.needLogin = false;
         await findRootFolder();
         S.noFolder = !folderId;
-        const list = folderId ? await loadFromDrive() : [];
+        const list = !folderId ? [] : dbxBand() ? await loadFromDropbox() : await loadFromDrive();
         if (seq !== loadSeq) return;
         S.rehearsals = list;
         syncIndex();
@@ -449,7 +617,8 @@
                   <span class="t-meta">${song ? `<span>${esc(t.name)}</span>` : ''}${t.duration ? `<span class="num">${fmtDur(t.duration)}</span>` : ''}${t.size ? `<span class="num">${fmtSize(t.size)}</span>` : ''}${t.profile && PROFILES[t.profile] ? `<span class="badge ${t.profile}">${esc(PROFILES[t.profile].label)}</span>` : ''}${t.saved ? `<span class="badge">${esc(t.saved)}</span>` : ''}${cmCount(r, t)}</span></div>
                 ${READONLY ? '' : `<button class="icon-btn t-share" data-share="${esc(r.id)}|${esc(t.id)}" title="Enviar a um amigo (ouve isto)" aria-label="Enviar ${esc(t.name)} a um amigo"><svg><use href="#i-share"/></svg></button>
                 <button class="icon-btn t-edit" data-rename="${esc(r.id)}|${esc(t.id)}" title="Editar (nome, ensaio, apagar)" aria-label="Editar ${esc(t.name)}"><svg><use href="#i-edit"/></svg></button>`}
-                ${t.link ? `<a class="icon-btn t-open" href="${esc(t.link)}" target="_blank" rel="noopener" title="${READONLY ? 'Descarregar ou abrir no Google Drive' : 'Abrir no Google Drive'}" aria-label="Abrir ${esc(t.name)} no Google Drive"><svg><use href="#i-drive"/></svg></a>` : ''}
+                ${t.link ? (() => { const dx = isDbx(t.id), w = dx ? 'Dropbox' : 'Google Drive', href = dx && READONLY ? window.SoundbiteDropbox.download(t.link) : t.link;
+                  return `<a class="icon-btn t-open" href="${esc(href)}" target="_blank" rel="noopener" title="${READONLY ? (dx ? 'Descarregar' : 'Descarregar ou abrir no Google Drive') : 'Abrir no ' + w}" aria-label="Abrir ${esc(t.name)} no ${w}"><svg><use href="#i-drive"/></svg></a>`; })() : ''}
               </li>`;
   }
 
@@ -507,6 +676,7 @@
     $('#btn-share').hidden = READONLY || (!DEMO && (S.needLogin || S.noFolder));
     $('#band-btn').disabled = !DEMO && !READONLY && S.needLogin; // com sessão abre sempre (nem que seja só para terminar sessão)
     $('#band-btn').title = READONLY ? 'Trocar de banda' : 'Trocar de banda ou mudar o nome';
+    document.querySelectorAll('.where').forEach((el) => { el.textContent = where(); });
     renderTrashLink();
     const list = $('#list');
     $('#tabs').hidden = true;
@@ -577,7 +747,7 @@
     $('#pl-bubble').hidden = true;
     render(); renderMarks();
     let src;
-    try { src = t.blobUrl || (t.demo ? await demoLoop() : READONLY ? mediaUrl(t.id) : await fetchAudio(t)); }
+    try { src = t.blobUrl || (t.demo ? await demoLoop() : READONLY ? memberSrc(t) : await fetchAudio(t)); }
     catch (e) {
       if (e.status === 401 && !READONLY) { clearSession(); S.needLogin = true; load(); }
       toast(e.message); return;
@@ -597,9 +767,16 @@
   // As últimas 4 ficam guardadas em memória para não descarregar outra vez.
   // Sem login, a gravação toca diretamente do Drive (começa logo, sem descarregar tudo primeiro).
   const mediaUrl = (id) => `${API}/files/${encodeURIComponent(id)}?alt=media&key=${encodeURIComponent(needKey())}`;
+  // Membros: gravações do Dropbox tocam pelo link partilhado; as do Drive pela chave da API.
+  function memberSrc(t) {
+    if (t.url) { const u = window.SoundbiteDropbox && window.SoundbiteDropbox.raw(t.url); if (u) return u; }
+    if (isDbx(t.id)) { const e = new Error('Esta gravação ainda não tem link. Pede ao dono da banda para abrir a app, para a lista se atualizar.'); throw e; }
+    return mediaUrl(t.id);
+  }
   const blobCache = [];
   async function downloadFile(t, onProgress) {
     if (t.blobUrl) return (await fetch(t.blobUrl)).blob();
+    if (t.dbx || isDbx(t.id)) { dbxNeed(); return DBX.download(t.id, onProgress, t.mime); }
     const res = await fetch(`${API}/files/${encodeURIComponent(t.id)}?alt=media`, { headers: { Authorization: 'Bearer ' + await token() } });
     if (!res.ok) throw await driveError(res);
     const total = Number(res.headers.get('Content-Length')) || t.size || 0;
@@ -661,7 +838,7 @@
     $('#pl-dur').textContent = fmtDur(audio.duration) || '0:00';
     if (!seeking && audio.duration) $('#pl-seek').value = Math.round((audio.currentTime / audio.duration) * 1000);
   });
-  audio.addEventListener('error', () => { if (audio.src) toast('Não foi possível tocar esta gravação. Experimenta abri-la no Google Drive.'); });
+  audio.addEventListener('error', () => { if (audio.src) toast(`Não foi possível tocar esta gravação. Experimenta abri-la no ${S.current && isDbx(S.current.track.id) ? 'Dropbox' : 'Google Drive'}.`); });
   $('#pl-seek').addEventListener('input', () => { seeking = true; });
   $('#pl-seek').addEventListener('change', (e) => { if (audio.duration) audio.currentTime = (e.target.value / 1000) * audio.duration; seeking = false; });
   $('#pl-play').addEventListener('click', () => audio.paused ? audio.play() : audio.pause());
@@ -885,7 +1062,12 @@
     $('#rn-go').disabled = true;
     $('#rn-status').textContent = 'A guardar…';
     try {
-      if (!DEMO && !t.demo) {
+      if (!DEMO && !t.demo && t.dbx) {
+        dbxNeed();
+        const f = await DBX.move(t.id, `${await dbxParentPath(dest)}/${name + ext}`);
+        dbxPath[t.id] = t.path = f.path_display;
+        if (moved && !r.loose && r.tracks.length === 1) await DBX.remove(r.id).catch(() => {});
+      } else if (!DEMO && !t.demo) {
         const body = renamed ? { name: name + ext } : {};
         const query = moved ? { addParents: dest.id, removeParents: r.loose ? folderId : r.id } : {};
         await driveUpdate(t.id, body, query);
@@ -936,8 +1118,19 @@
     store.set('origFolder', origFolderId || null);
     return origFolderId;
   }
+  // Dropbox: "Originais/<id da gravação sem o id:>/<nome>", para saber de que gravação é cada cópia sem precisar de metadados.
+  async function dbxListOriginals() {
+    dbxNeed();
+    const all = await DBX.list(DBX_ORIG, true);
+    return all.filter((f) => f['.tag'] === 'file').map((f) => {
+      const parts = f.path_display.split('/');
+      return { id: f.id, size: f.size, path: f.path_display, appProperties: { of: parts.length > 3 ? 'id:' + parts[parts.length - 2] : '' } };
+    });
+  }
+  const dbxOrigPath = (ofId, name) => `${DBX_ORIG}/${ofId.replace(/^id:/, '')}/${name || 'original'}`;
   async function listOriginals() {
     if (DEMO) return demoOriginals;
+    if (dbxBand()) return dbxListOriginals();
     const id = await originalsFolder(false);
     if (!id) return [];
     const out = []; let pageToken = '';
@@ -953,6 +1146,7 @@
   // Ficheiro novo (no upload): envia o original para a pasta.
   async function backupUpload(file, name, ofId, onProgress) {
     if (DEMO) { demoOriginals.push({ id: 'o' + Date.now(), size: file.size, appProperties: { of: ofId } }); return; }
+    if (dbxBand()) { await DBX.upload(file, dbxOrigPath(ofId, name), 'add', onProgress); return; }
     const parent = await originalsFolder(true);
     await uploadToDrive(file, name, parent, { soundbite: 'original', of: ofId }, onProgress);
   }
@@ -961,12 +1155,14 @@
     const have = (await listOriginals()).some((f) => f.appProperties && f.appProperties.of === t.id);
     if (have) return false; // já há uma cópia (por exemplo, guardada no upload)
     if (DEMO) { demoOriginals.push({ id: 'o' + Date.now(), size, appProperties: { of: t.id } }); return true; }
+    if (t.dbx) { await DBX.copy(t.id, dbxOrigPath(t.id, name)); return true; }
     const parent = await originalsFolder(true);
     await drivePost(`/files/${encodeURIComponent(t.id)}/copy?fields=id`, { name, parents: [parent], appProperties: { soundbite: 'original', of: t.id } });
     return true;
   }
   async function clearOriginals() {
     if (DEMO) { demoOriginals.length = 0; return; }
+    if (dbxBand()) { dbxNeed(); await DBX.remove(DBX_ORIG); return; }
     for (const f of await listOriginals()) {
       const res = await fetch(`${API}/files/${encodeURIComponent(f.id)}`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + await token() } });
       if (!res.ok && res.status !== 404) throw await driveError(res);
@@ -978,6 +1174,7 @@
     const info = $('[data-orig-info]', box), btn = $('[data-orig-clear]', box);
     btn.hidden = true; btn.classList.remove('danger'); btn.textContent = 'Esvaziar'; delete btn.dataset.armed;
     if (!DEMO && !hasToken()) { info.textContent = ''; return; }
+    if (dbxBand() && !DBX.connected()) { info.textContent = ''; return; }
     info.textContent = 'Pasta dos originais: a verificar…';
     try {
       const list = await listOriginals();
@@ -1021,8 +1218,21 @@
     store.set('delFolder', delFolderId || null);
     return delFolderId;
   }
+  // Dropbox: as apagadas vão para a pasta "Apagados" (comum às bandas do Dropbox); de onde saíram fica no .soundbite.json
+  // da banda, por isso cada banda só vê as suas.
+  async function dbxListDeleted() {
+    dbxNeed();
+    const meta = dbxMeta[folderId] || await dbxLoadMeta();
+    const all = await DBX.list(DBX_DEL, false);
+    return all.filter((f) => f['.tag'] === 'file' && meta.files[f.id] && meta.files[f.id].delAt).map((f) => {
+      dbxPath[f.id] = f.path_display;
+      const ap = meta.files[f.id];
+      return Object.assign(dbxTrack(f, ap), { delAt: ap.delAt, delFrom: ap.delFrom || '', delDate: ap.delDate || '', delTitle: ap.delTitle || '', delLoose: ap.delLoose === '1', delPublic: false });
+    }).sort((a, b) => b.delAt.localeCompare(a.delAt));
+  }
   async function listDeleted() {
     if (DEMO) return demoDeleted.filter((x) => x.band === folderId).map((x) => x.item);
+    if (dbxBand()) return dbxListDeleted();
     const id = await deletedFolder(false);
     if (!id) return [];
     const out = []; let pageToken = '';
@@ -1039,7 +1249,7 @@
     }).sort((a, b) => b.delAt.localeCompare(a.delAt));
   }
   async function refreshTrashInfo() {
-    if (READONLY || (!DEMO && (!hasToken() || !folderId))) { trashInfo = null; renderTrashLink(); return; }
+    if (READONLY || (!DEMO && (!hasToken() || !folderId || (dbxBand() && !DBX.connected())))) { trashInfo = null; renderTrashLink(); return; }
     try {
       const list = await listDeleted();
       trashInfo = { n: list.length, bytes: list.reduce((a, t) => a + (t.size || 0), 0) };
@@ -1056,14 +1266,23 @@
     u.hidden = b.hidden || !tracks.length;
     if (!u.hidden) {
       const extra = trashInfo && trashInfo.bytes ? ` (${fmtSize(bytes + trashInfo.bytes)} com os apagados)` : '';
-      u.textContent = `${tracks.length} ${tracks.length === 1 ? 'gravação ocupa' : 'gravações ocupam'} ${fmtSize(bytes) || '0 kB'} no teu Drive${extra}`;
+      u.textContent = `${tracks.length} ${tracks.length === 1 ? 'gravação ocupa' : 'gravações ocupam'} ${fmtSize(bytes) || '0 kB'} no teu ${where()}${extra}`;
     }
     $('#trash-label').textContent = trashInfo && trashInfo.n
       ? `Apagados · ${trashInfo.n} ${trashInfo.n === 1 ? 'gravação' : 'gravações'}, ${fmtSize(trashInfo.bytes)}` : 'Apagados';
   }
 
   async function deleteTrack(r, t) {
-    if (!DEMO && !t.demo) {
+    if (!DEMO && !t.demo && t.dbx) {
+      dbxNeed();
+      // O link partilhado (membros e "ouve isto") é desligado: quem o tinha deixa de a ouvir.
+      await dbxUnlinkFor(t.id).catch(() => {});
+      await DBX.mkdir(DBX_DEL, false);
+      const f = await DBX.move(t.id, `${DBX_DEL}/${t.file || t.name}`);
+      dbxPath[t.id] = f.path_display;
+      await dbxSetFile(t.id, { delFrom: r.loose ? '' : r.id, delAt: new Date().toISOString(), delDate: r.date, delTitle: r.title, delLoose: r.loose ? '1' : '0', recorded: r.loose ? r.date : null });
+      if (!r.loose && r.tracks.length === 1) await DBX.remove(r.id).catch(() => {});
+    } else if (!DEMO && !t.demo) {
       const dest = await deletedFolder(true);
       const from = r.loose ? folderId : r.id;
       // Se a gravação tinha um link "ouve isto", desliga-o (e volta a ligá-lo se for recuperada).
@@ -1096,6 +1315,18 @@
       return r;
     }
     if (!folderId) await findRootFolder();
+    if (d.dbx) {
+      dbxNeed();
+      // Volta para o ensaio de onde saiu; se a pasta já não existe (fica vazia e é apagada), cria-a outra vez.
+      let parent = d.delLoose ? await dbxBandPath() : '';
+      if (!parent && d.delFrom) { const m = await DBX.meta(d.delFrom).catch(() => null); if (m && m['.tag'] === 'folder') parent = m.path_display; }
+      if (!parent) { const id = await dbxEnsureRehearsal(d.delDate || todayISO(), d.delTitle || 'Ensaio'); parent = dbxPath[id]; }
+      await DBX.move(d.id, `${parent}/${d.file || d.name}`);
+      await dbxSetFile(d.id, { delFrom: null, delAt: null, delDate: null, delTitle: null, delLoose: null });
+      await load();
+      refreshTrashInfo();
+      return S.rehearsals.find((x) => x.tracks.some((t) => t.id === d.id));
+    }
     // Volta para o ensaio de onde saiu. Se essa pasta foi para o lixo do Drive, tira-a de lá; se já não existe, cria-a outra vez.
     let target = d.delLoose ? folderId : d.delFrom;
     if (!d.delLoose) {
@@ -1118,6 +1349,16 @@
 
   async function emptyDeleted() {
     if (DEMO) { for (let i = demoDeleted.length - 1; i >= 0; i--) if (demoDeleted[i].band === folderId) demoDeleted.splice(i, 1); return; }
+    if (dbxBand()) {
+      const list = await dbxListDeleted();
+      const ids = new Set(list.map((t) => t.id));
+      for (const t of list) await DBX.remove(t.id);
+      for (const f of await dbxListOriginals().catch(() => [])) if (ids.has(f.appProperties.of)) await DBX.remove(f.path).catch(() => {});
+      const m = dbxMeta[folderId];
+      ids.forEach((id) => { delete m.files[id]; });
+      await dbxSaveMeta();
+      return;
+    }
     const list = await listDeleted();
     const ids = new Set(list.map((t) => t.id));
     const auth = async () => ({ Authorization: 'Bearer ' + await token() });
@@ -1269,7 +1510,7 @@
     let wakeLock = null;
     try { wakeLock = navigator.wakeLock && await navigator.wakeLock.request('screen'); } catch (e) { /* opcional */ }
     try {
-      cpStatus('A descarregar do Drive…', 0);
+      cpStatus(`A descarregar do ${where()}…`, 0);
       const src = await downloadFile(t, (p) => cpStatus(`A descarregar… ${Math.round(p * 100)}%`, p * 0.3));
       cpStatus('A ler o áudio…', 0.3);
       const res = await compress(src, key, (p) => cpStatus(`A comprimir… ${Math.round(p * 100)}%`, 0.3 + p * (live ? 0.4 : 0.7)));
@@ -1288,7 +1529,15 @@
         const ext = ((t.file || '').match(/\.[a-z0-9]{2,5}$/i) || [''])[0];
         kept = await backupCopy(t, origName(cp.r, t.name, ext), before);
       }
-      if (live) {
+      if (live && t.dbx) {
+        // Substitui o conteúdo do mesmo ficheiro (o id e o link partilhado mantêm-se) e depois muda a extensão para .mp3.
+        // O histórico de versões do Dropbox não conta para o espaço ocupado.
+        cpStatus('A enviar para o Dropbox…', 0.7);
+        let f = await DBX.upload(res.blob, t.path || dbxPath[t.id] || t.id, 'overwrite', (p) => cpStatus(`A enviar… ${Math.round(p * 100)}%`, 0.7 + p * 0.3));
+        if (f.name !== name) f = await DBX.move(t.id, f.path_display.replace(/[^/]*$/, '') + name);
+        dbxPath[t.id] = t.path = f.path_display;
+        await dbxSetFile(t.id, { profile: key, duration: String(Math.round(duration || 0)), originalSize: String(originalSize) });
+      } else if (live) {
         cpStatus('A enviar para o Drive…', 0.7);
         await replaceOnDrive(t.id, res.blob, { name, mimeType: 'audio/mpeg',
           appProperties: { profile: key, duration: String(Math.round(duration || 0)), originalSize: String(originalSize) } },
@@ -1337,7 +1586,33 @@
     $('#band-me').hidden = DEMO || MODE === 'listen' || !(READONLY ? fb : hasToken() || fb);
     $('#band-me-email').textContent = me || 'a tua conta Google';
     $('#band-input').value = bandName();
+    renderBandDbx();
   }
+  // Dropbox no menu da banda: escolher onde fica a banda nova, ligar ou desligar a conta.
+  function renderBandDbx() {
+    const on = DBX_ON && (hasToken() || !!fb);
+    $('#band-new-where-row').hidden = !on;
+    $('#band-dbx').hidden = !on;
+    if (!on) return;
+    const n = bands.filter((b) => isDbx(b.id)).length;
+    $('#band-dbx-txt').innerHTML = DBX.connected()
+      ? `Dropbox ligado${DBX.email() ? ' como <strong>' + esc(DBX.email()) + '</strong>' : ''}.`
+      : n ? 'Tens bandas no Dropbox, mas o Dropbox não está ligado neste telemóvel.' : 'Também podes guardar as gravações de uma banda no teu Dropbox.';
+    $('#band-dbx-btn').textContent = DBX.connected() ? 'Desligar Dropbox' : 'Ligar Dropbox';
+    $('#band-dbx-btn').classList.toggle('danger', DBX.connected());
+    delete $('#band-dbx-btn').dataset.armed;
+  }
+  $('#band-dbx-btn').addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    if (!DBX.connected()) { DBX.connect(null).catch((err) => { $('#band-status').textContent = err.message; }); return; }
+    if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Desligar? As bandas do Dropbox deixam de abrir aqui.'; return; }
+    b.disabled = true;
+    await DBX.disconnect();
+    b.disabled = false;
+    bandDlg.close();
+    toast('Dropbox desligado. As gravações continuam no teu Dropbox.');
+    load();
+  });
   $('#band-btn').addEventListener('click', () => {
     $('#band-status').textContent = '';
     $('#band-new-input').value = '';
@@ -1352,6 +1627,7 @@
   $('#band-logout').addEventListener('click', () => {
     if (!confirm('Terminar sessão neste telemóvel?')) return;
     clearSession();
+    DBX.forget();
     ['fb.owner', 'fb.band', 'author', 'email', 'folderId', 'bandName', 'bands', 'origFolder', 'delFolder'].forEach((k) => store.set(k, null));
     try { Object.keys(localStorage).filter((k) => /^sb\.(fsIndex|bandDoc|registered)\./.test(k)).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* ignora */ }
     store.set('loggedOut', '1');
@@ -1384,7 +1660,16 @@
     $('#band-status').textContent = 'A guardar…';
     try {
       // O id da pasta não muda, por isso o link da banda continua a ser o mesmo.
-      if (!DEMO && folderId && hasToken()) await driveUpdate(folderId, { name: `Soundbite – ${name}`, appProperties: { bandName: name }, properties: { bandName: name } });
+      if (!DEMO && folderId && dbxBand()) {
+        dbxNeed();
+        const f = await DBX.move(dbxFolderId(folderId), '/' + dbxSafe(name));
+        dbxPath[dbxFolderId(folderId)] = f.path_display;
+        const b = bands.find((x) => x.id === folderId); if (b) b.path = f.path_display;
+        const m = dbxMeta[folderId] || await dbxLoadMeta(); m.bandName = name; await dbxSaveMeta();
+        // Os caminhos das gravações mudaram: volta a ler a lista.
+        S.rehearsals.forEach((r) => { r.path = ''; r.tracks.forEach((t) => { t.path = ''; }); });
+        load();
+      } else if (!DEMO && folderId && hasToken()) await driveUpdate(folderId, { name: `Soundbite – ${name}`, appProperties: { bandName: name }, properties: { bandName: name } });
       rememberBandName(folderId, name);
       if (!DEMO) store.set('bandName', name);
       bandDlg.close();
@@ -1398,8 +1683,15 @@
     }
   });
 
-  async function newBand(name) {
+  async function newBand(name, where) {
     if (DEMO) { const id = 'demo-' + Date.now(); bands.push({ id, name }); return id; }
+    if (where === 'dropbox') {
+      // Ainda sem Dropbox ligado: vai ao Dropbox e, no regresso, cria a banda (ver "Regresso do Dropbox" no arranque).
+      if (!DBX.connected()) { await DBX.connect({ action: 'newBand', name }); return new Promise(() => {}); }
+      const id = await dbxCreateBand(name);
+      rememberBandName(id, name);
+      return id;
+    }
     if (!hasToken()) await signIn();
     const id = await createRootFolder(name);
     rememberBandName(id, name);
@@ -1414,7 +1706,7 @@
     $('#band-new-go').disabled = true;
     $('#band-status').textContent = 'A criar a banda…';
     try {
-      const id = await newBand(name);
+      const id = await newBand(name, $('#band-new-where') ? $('#band-new-where').value : 'drive');
       bands.sort((a, b) => a.name.localeCompare(b.name, 'pt', { sensitivity: 'base' }));
       switchBand(id);
       toast(`Banda “${name}” criada. Já podes carregar gravações.`);
@@ -1443,13 +1735,34 @@
   // Partilha do Drive "qualquer pessoa com o link" com papel de leitor: quem tem o link ouve e descarrega,
   // mas o Drive não o deixa mudar nada. Para a banda partilha-se a pasta toda; para um amigo, só uma gravação.
   const demoShared = new Set();
+  // Dropbox: uma gravação é "pública" se tem link partilhado; a banda, se está marcada como partilhada (tem membros).
   async function isPublic(id) {
     if (DEMO) return demoShared.has(id);
+    if (isDbx(id)) {
+      dbxNeed();
+      if (id.startsWith('dbx-')) return !!(dbxMeta[id] || await dbxLoadMeta(id)).shared;
+      if (!dbxMeta[folderId]) await dbxLoadMeta();
+      return !!dbxFile(id).url;
+    }
     const r = await driveGet(`/files/${encodeURIComponent(id)}/permissions`, { fields: 'permissions(id,type,role)' });
     return (r.permissions || []).some((p) => p.type === 'anyone');
   }
   async function setPublic(id, on) {
     if (DEMO) { on ? demoShared.add(id) : demoShared.delete(id); return; }
+    if (isDbx(id)) {
+      dbxNeed();
+      if (id.startsWith('dbx-')) { await dbxShareBand(on); return; }
+      if (on) await dbxLinkFor(id);
+      else {
+        await dbxUnlinkFor(id);
+        // Os membros ouvem pelo mesmo link: se a banda tem membros, cria logo outro (o antigo, enviado a amigos, morre).
+        if (dbxMeta[folderId] && dbxMeta[folderId].shared) await dbxLinkFor(id);
+      }
+      const t = S.rehearsals.flatMap((r) => r.tracks).find((x) => x.id === id);
+      if (t) t.url = t.link = dbxFile(id).url || '';
+      if (dbxMeta[folderId] && dbxMeta[folderId].shared) syncIndex(true);
+      return;
+    }
     const auth = { Authorization: 'Bearer ' + await token() };
     const u = `${API}/files/${encodeURIComponent(id)}/permissions`;
     const res = on
@@ -1478,6 +1791,7 @@
     shDlg.showModal();
     try {
       if (!DEMO && !hasToken()) { const e = new Error('A sessão Google terminou.'); e.status = 401; throw e; }
+      if (!DEMO && isDbx(o.id) && sharing.kind !== 'band') { dbxNeed(); await dbxLoadMeta(); }
       sharing.on = await isPublic(o.id);
       if (!band) {
         sharing.bandOn = !!folderId && await isPublic(folderId).catch(() => false);
@@ -1491,7 +1805,7 @@
     const o = sharing;
     o.busy = true; renderShare('A criar o link…');
     await setPublic(o.id, true);
-    if (!DEMO) {
+    if (!DEMO && !isDbx(o.id)) {
       const props = o.kind === 'band' ? { bandName: bandName() } : { band: bandName(), reh: o.reh.title, date: o.reh.date };
       await driveUpdate(o.id, { properties: props }).catch(() => {});
     }
@@ -1504,7 +1818,16 @@
     if (e.status === 401) { clearSession(); renderShare('A sessão Google terminou. Fecha, entra outra vez e volta a tentar.'); }
     else renderShare(e.message || String(e));
   }
-  const shareUrl = () => sharing.kind === 'band' ? bandLink(sharing.id) : listenLink(sharing.id);
+  // "Ouve isto" do Dropbox: não há como ler o ficheiro sem login, por isso o link da app leva o link partilhado e os nomes.
+  function dbxListenLink(o) {
+    const u = new URL(APP_URL);
+    u.searchParams.set('ouvir', 'dbx');
+    u.searchParams.set('u', dbxFile(o.id).url || '');
+    u.searchParams.set('n', o.name);
+    u.searchParams.set('s', [bandName(), o.reh && o.reh.title, o.reh && o.reh.date].filter(Boolean).join('|'));
+    return u.toString();
+  }
+  const shareUrl = () => sharing.kind === 'band' ? bandLink(sharing.id) : isDbx(sharing.id) ? dbxListenLink(sharing) : listenLink(sharing.id);
   function renderShare(status) {
     const o = sharing; if (!o) return;
     $('#sh-status').textContent = status || (o.on
@@ -1603,6 +1926,7 @@
     ['#mb-add', '#mb-send', '#mb-copy'].forEach((s) => { $(s).disabled = MB.busy; });
   }
   async function shareFolderWith(email, on) {
+    if (dbxBand()) return; // no Dropbox não há partilha por email numa App folder: os membros ouvem pelos links
     const auth = { Authorization: 'Bearer ' + await token() };
     const u = `${API}/files/${encodeURIComponent(folderId)}/permissions`;
     if (on) {
@@ -1838,7 +2162,7 @@
     clDlg.showModal();
     if (document.fonts && document.fonts.load) Promise.all([document.fonts.load('800 80px "Bricolage Grotesque"'), document.fonts.load('600 26px Inter')]).then(clRedraw, () => {});
     try {
-      const src = t.blobUrl || (t.demo ? await demoLoop() : READONLY ? mediaUrl(t.id) : await fetchAudio(t));
+      const src = t.blobUrl || (t.demo ? await demoLoop() : READONLY ? memberSrc(t) : await fetchAudio(t));
       if (seq !== CL.seq) return;
       CL.src = src;
       const el = clEl();
@@ -2398,6 +2722,14 @@
     let title = 'Gravação partilhada', sub = '', src = null;
     try {
       if (DEMO) { title = 'Cais do Sodré – take 3'; sub = `${bandName()} · Estúdio – pré-produção · ${shortDate(todayISO())}`; src = await demoLoop(); }
+      else if (LISTEN_ID === 'dbx') {
+        // Gravação guardada no Dropbox: o link traz o link partilhado e os nomes (banda|ensaio|data).
+        title = (params.get('n') || '').slice(0, 120) || title;
+        const [b, r, d] = (params.get('s') || '').split('|');
+        sub = [b, r, d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? shortDate(d) : ''].filter(Boolean).join(' · ');
+        src = window.SoundbiteDropbox ? window.SoundbiteDropbox.raw(params.get('u') || '') : '';
+        if (!src) throw Object.assign(new Error('Este link não está completo. Pede um link novo a quem to enviou.'), { status: 0 });
+      }
       else {
         const f = await driveGet('/files/' + encodeURIComponent(LISTEN_ID), { fields: 'id,name,properties,appProperties' });
         const pr = Object.assign({}, f.appProperties, f.properties);
@@ -2423,7 +2755,7 @@
     la.addEventListener('play', sync); la.addEventListener('pause', sync); la.addEventListener('ended', sync);
     la.addEventListener('waiting', () => $('#ls-play').classList.add('loading'));
     la.addEventListener('playing', () => $('#ls-play').classList.remove('loading'));
-    la.addEventListener('error', () => { $('#ls-play').classList.remove('loading'); if (la.src) err('Não deu para tocar esta gravação. Tenta outra vez daqui a pouco.'); });
+    la.addEventListener('error', () => { $('#ls-play').classList.remove('loading'); if (la.src) err(LISTEN_ID === 'dbx' ? 'Não deu para tocar esta gravação. Pode já não estar partilhada: pede um link novo a quem to enviou.' : 'Não deu para tocar esta gravação. Tenta outra vez daqui a pouco.'); });
     let seeking = false;
     la.addEventListener('timeupdate', () => {
       $('#ls-cur').textContent = fmtDur(la.currentTime) || '0:00';
@@ -2455,6 +2787,12 @@
   function renderAccount() {
     const el = $('#up-account');
     if (DEMO) { el.innerHTML = '<span>Demonstração: os ficheiros são comprimidos aqui, mas não são enviados para o Drive.</span>'; return; }
+    if (dbxBand() && hasToken()) {
+      el.innerHTML = DBX.connected() ? `<span>Vai para o Dropbox${DBX.email() ? ' de <strong>' + esc(DBX.email()) + '</strong>' : ''}.</span>`
+        : '<span>Esta banda está no Dropbox, que não está ligado neste telemóvel.</span><button id="up-dbx" class="btn">Ligar Dropbox</button>';
+      const b = $('#up-dbx'); if (b) b.addEventListener('click', () => DBX.connect(null).catch((e) => toast(e.message)));
+      return;
+    }
     el.innerHTML = hasToken()
       ? `<span>Ligado ao Drive${userEmail ? ' como <strong>' + esc(userEmail) + '</strong>' : ''}.</span>`
       : `<span>Para enviar precisas de entrar com a tua conta Google.</span><button id="up-signin" class="btn">Entrar com Google</button>`;
@@ -2636,7 +2974,7 @@
   function syncGo() {
     const go = $('#up-go');
     const pending = up.files.filter((f) => (f.state === 'ready' || f.state === 'error') && !f.skip);
-    go.disabled = up.busy || !pending.length || (!DEMO && !hasToken());
+    go.disabled = up.busy || !pending.length || (!DEMO && (!hasToken() || (dbxBand() && !DBX.connected())));
     go.textContent = up.busy ? 'A trabalhar…' : selectedProfile() === 'original' ? 'Enviar' : (DEMO ? 'Comprimir' : 'Comprimir e enviar');
   }
   $('#up-profiles').addEventListener('change', syncGo);
@@ -2714,11 +3052,11 @@
           if (keep && blob !== f.file) await backupUpload(f.file, '', t.id);
         } else {
           parentId = parentId || await ensureRehearsalFolder(date, title);
-          setItem(f, { state: 'work', status: 'A enviar para o Drive…' });
+          setItem(f, { state: 'work', status: `A enviar para o ${where()}…` });
           const base = key === 'original' ? 0 : 0.5;
           const backup = keep && blob !== f.file;
           const span = backup ? (1 - base) / 2 : 1 - base;
-          const sent = await uploadToDrive(blob, name, parentId, { duration: String(Math.round(duration || 0)), profile: used, originalSize: String(f.file.size), ...(f.hash ? { hash: f.hash } : {}) },
+          const sent = await (dbxBand() ? dbxUpload : uploadToDrive)(blob, name, parentId, { duration: String(Math.round(duration || 0)), profile: used, originalSize: String(f.file.size), ...(f.hash ? { hash: f.hash } : {}) },
             (p) => setItem(f, { pct: base + p * span, status: `A enviar… ${Math.round(p * 100)}%` }));
           if (backup) {
             setItem(f, { status: 'A guardar o original…' });
@@ -2755,18 +3093,30 @@
   function openSetup() {
     loadGis().catch((e) => { $('#setup-status').textContent = e.message; });
     if (!$('#setup-name').value) $('#setup-name').value = CFG.bandName || '';
+    $('#setup-where-row').hidden = !DBX_ON;
+    syncSetupWhere();
     setupDlg.showModal();
   }
   $('#setup-close').addEventListener('click', () => setupDlg.close());
+  function syncSetupWhere() {
+    const dx = DBX_ON && $('#setup-where').value === 'dropbox';
+    document.querySelectorAll('.setup-where-name').forEach((el) => { el.textContent = dx ? 'Dropbox' : 'Google Drive'; });
+    $('#setup-go').textContent = dx && !DBX.connected() ? 'Ligar o Dropbox e criar' : 'Criar a banda';
+  }
+  $('#setup-where').addEventListener('change', syncSetupWhere);
   $('#setup-go').addEventListener('click', async () => {
     const st = $('#setup-status');
     try {
       const name = cleanName($('#setup-name').value);
       if (!name) { st.textContent = 'Escreve o nome da banda.'; $('#setup-name').focus(); return; }
+      const whereTo = $('#setup-where') && !$('#setup-where-row').hidden ? $('#setup-where').value : 'drive';
       if (!hasToken()) await signIn();
-      st.textContent = 'A criar a banda…';
+      st.textContent = whereTo === 'dropbox' && !DBX.connected() ? 'A abrir o Dropbox…' : 'A criar a banda…';
       // Se esta conta já tem bandas (por exemplo noutro telemóvel), usa-as em vez de criar outra.
-      if (!(await findRootFolder())) { folderId = await createRootFolder(name); rememberBandName(folderId, name); }
+      if (!(await findRootFolder())) {
+        if (whereTo === 'dropbox') folderId = await newBand(name, 'dropbox');
+        else { folderId = await createRootFolder(name); rememberBandName(folderId, name); }
+      }
       store.set('folderId', folderId);
       store.set('bandName', bandName());
       S.noFolder = false;
@@ -2784,9 +3134,27 @@
     let reloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
   }
+  // Regresso do Dropbox (?code=…&state=…): troca o código pelo token e, se foi para criar uma banda, cria-a.
+  async function dbxReturn() {
+    if (!DBX_ON || !params.has('state')) return;
+    let r;
+    try { r = await DBX.finish(params); } catch (e) { r = { ok: false, error: 'Não foi possível ligar o Dropbox: ' + e.message }; }
+    if (!r) return;
+    history.replaceState(null, '', location.pathname);
+    if (!r.ok) { toast(r.error); return; }
+    const p = r.pending;
+    if (p && p.action === 'newBand' && p.name) {
+      try {
+        folderId = await dbxCreateBand(p.name);
+        rememberBandName(folderId, p.name);
+        store.set('folderId', folderId); store.set('bandName', p.name);
+        toast(`Dropbox ligado. Banda “${p.name}” criada: já podes carregar gravações.`);
+      } catch (e) { toast(e.message); }
+    } else toast('Dropbox ligado.');
+  }
   if (MODE === 'listen') startListen();
   else {
     if (!DEMO) loadGis().catch(() => {}); // prepara o botão "Entrar com Google"
-    load();
+    dbxReturn().finally(load);
   }
 })();
