@@ -5,6 +5,13 @@
 // bands/<id>/members/<email em minúsculas>       { email, added }                 quem faz parte da banda
 // bands/<id>/private/index                       { json, updated }                lista de ensaios e gravações
 // bands/<id>/comments/*                          { trackId, t, text, author, uid, created }
+// owners/<uid>                                   { bands: [ids] }                 bandas registadas por cada dono
+// plans/<uid>                                    { plan: 'banda', until? }        plano pago: só se muda na consola
+// waitlist/<uid>                                 { email, created }               quem pediu aviso do plano Banda
+//
+// Plano grátis: cada conta regista 1 banda como dono. Com o plano Banda (plans/<uid>.plan == 'banda', sem
+// 'until' ou com 'until' no futuro) pode registar mais. Ninguém escreve em plans/ a partir da app.
+// Bandas registadas antes deste limite continuam a funcionar.
 //
 // Só o dono e os membros (com a conta Google do email adicionado) leem a banda e comentam.
 // Só o dono muda a lista de membros e a lista de ensaios. Cada um apaga os seus comentários; o dono apaga qualquer um.
@@ -20,13 +27,43 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/bands/$(band)/members/$(request.auth.token.email.lower()));
     }
     function canSee(band) { return isOwner(band) || isMember(band); }
+    function planPath(uid) { return /databases/$(database)/documents/plans/$(uid); }
+    function hasPlan(uid) {
+      return exists(planPath(uid)) && get(planPath(uid)).data.plan == 'banda'
+        && (!('until' in get(planPath(uid)).data) || get(planPath(uid)).data.until > request.time);
+    }
+
+    match /plans/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    match /owners/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      // Só se juntam bandas à lista (não se tiram), e mais de 1 só com o plano Banda.
+      allow create, update: if google() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['bands'])
+        && request.resource.data.bands is list
+        && (resource == null || request.resource.data.bands.hasAll(resource.data.bands))
+        && (request.resource.data.bands.size() <= 1 || hasPlan(uid));
+    }
+
+    match /waitlist/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow create, update: if google() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['email', 'created'])
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.created is timestamp;
+    }
 
     match /bands/{band} {
       // resource == null: a app do dono pergunta se a banda já existe antes de a criar.
       allow get: if resource == null || (signedIn() && resource.data.ownerUid == request.auth.uid) || isMember(band);
       allow create: if google()
         && request.resource.data.keys().hasOnly(['ownerUid', 'ownerEmail', 'name'])
-        && request.resource.data.ownerUid == request.auth.uid;
+        && request.resource.data.ownerUid == request.auth.uid
+        // A banda nova tem de entrar na lista do dono no mesmo pedido (e a lista é que tem o limite).
+        && getAfter(/databases/$(database)/documents/owners/$(request.auth.uid)).data.bands.hasAny([band]);
       allow update: if signedIn() && resource.data.ownerUid == request.auth.uid
         && request.resource.data.ownerUid == resource.data.ownerUid
         && request.resource.data.keys().hasOnly(['ownerUid', 'ownerEmail', 'name']);

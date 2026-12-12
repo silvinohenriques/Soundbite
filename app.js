@@ -1579,7 +1579,7 @@
         <span class="band-dot" aria-hidden="true"></span><span class="band-row-name">${esc(b.name || (cur ? bandName() : 'Banda'))}</span>${cur ? '<span class="muted">aberta</span>' : ''}</button></li>`;
     }).join('');
     $('#band-form').hidden = READONLY || !folderId;
-    $('#band-new-form').hidden = READONLY;
+    renderBandNew();
     $('#band-join').hidden = !READONLY;
     $('#band-owner').hidden = !READONLY;
     const me = READONLY ? (fb && fb.email) || '' : (hasToken() || fb) ? userEmail || (fb && fb.email) || '' : '';
@@ -1619,6 +1619,7 @@
     $('#band-go').disabled = false; $('#band-new-go').disabled = false;
     renderBands();
     bandDlg.showModal();
+    loadPlan().then(() => { if (bandDlg.open) renderBandNew(); });
   });
   $('#band-close').addEventListener('click', () => bandDlg.close());
   // Terminar sessão: esquece neste telemóvel o login Google (Drive) e o do Firebase e volta ao ecrã de entrada.
@@ -1701,6 +1702,7 @@
     const name = cleanName($('#band-new-input').value);
     if (!name) { $('#band-status').textContent = 'Escreve o nome da banda nova.'; return; }
     if (bands.some((b) => b.name.toLowerCase() === name.toLowerCase())) { $('#band-status').textContent = 'Já tens uma banda com esse nome.'; return; }
+    if (!canAddBand() && !(await loadPlan())) { openPlan(); return; }
     $('#band-new-go').disabled = true;
     $('#band-status').textContent = 'A criar a banda…';
     try {
@@ -1870,6 +1872,13 @@
   // do membro tocar o som. Remover faz o contrário; quando não sobra nenhum membro a pasta volta a ser privada.
   const mbDlg = $('#members');
   const MB = { list: [], busy: false, band: null };
+  // Criar banda nova: no plano grátis só há 1 banda tua; a partir daí aparece o plano Banda em vez do formulário.
+  function renderBandNew() {
+    const limit = !READONLY && !canAddBand();
+    $('#band-new-form').hidden = READONLY || limit;
+    $('#band-upsell').hidden = !limit;
+    $('#band-plan').hidden = READONLY || !PLAN.banda;
+  }
   const demoMembers = {};
   const emailOk = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
   async function openMembers() {
@@ -1898,6 +1907,7 @@
   // Traduz os erros do Firebase para o passo do GUIA.md ("Banda e comentários") que falta, com o texto original no fim.
   function fbProblem(e) {
     const m = (e && e.message) || String(e);
+    if (e && e.planLimit) return m;
     const why = /does not exist|NOT_FOUND/i.test(m) && e.status === 404 ? 'Falta criar a base de dados Firestore (passo 1 do GUIA, “Banda e comentários”).'
       : /has not been used|is disabled|SERVICE_DISABLED/i.test(m) ? 'A Cloud Firestore API ainda não está ligada neste projeto (cria a base de dados, passo 1, ou espera uns minutos).'
       : /API.?key|referer|API_KEY|are blocked/i.test(m) ? 'A chave do Firebase não pode usar a Cloud Firestore API (passo 4: junta-a à lista da chave).'
@@ -2435,10 +2445,92 @@
     let doc = null;
     try { doc = await fsFetch(p); } catch (e) { if (e.status !== 404) throw e; }
     const me = await fbUser();
-    if (!doc) await fsFetch(`${await fsBase()}/bands?documentId=${encodeURIComponent(band)}`, { method: 'POST', body: JSON.stringify(fsFields({ ownerUid: me.uid, ownerEmail: userEmail, name })) });
+    if (!doc) await createBandDoc(band, me, name);
     else if (fsVal((doc.fields || {}).name) !== name) await fsFetch(`${p}?${fsMask({ name: 1 })}`, { method: 'PATCH', body: JSON.stringify(fsFields({ name })) });
     store.set(k, name);
   }
+  // A banda nova entra, no mesmo pedido, na lista de bandas do dono (owners/<uid>). É nessa lista que as regras
+  // põem o limite do plano grátis: 1 banda por conta, mais só com o plano Banda (plans/<uid>, que a app não escreve).
+  async function createBandDoc(band, me, name) {
+    const base = await fsBase();
+    const ownerUrl = `${base}/owners/${encodeURIComponent(me.uid)}`;
+    let own = null;
+    try { own = await fsFetch(ownerUrl); } catch (e) { if (e.status !== 404) throw e; }
+    const ids = ((((own || {}).fields || {}).bands || {}).arrayValue || {}).values || [];
+    const list = ids.map((v) => v.stringValue).filter(Boolean);
+    if (!list.includes(band)) list.push(band);
+    const docName = (u) => u.replace(/^https:\/\/firestore\.googleapis\.com\/v1\//, '');
+    try {
+      await fsFetch(`${base}:commit`, { method: 'POST', body: JSON.stringify({ writes: [
+        { update: { name: docName(ownerUrl), fields: { bands: { arrayValue: { values: list.map((id) => ({ stringValue: id })) } } } } },
+        { update: Object.assign({ name: docName(`${base}/bands/${encodeURIComponent(band)}`) }, fsFields({ ownerUid: me.uid, ownerEmail: userEmail, name })), currentDocument: { exists: false } }
+      ] }) });
+    } catch (e) {
+      if (e.status === 403 && list.length > FREE_BANDS) {
+        const err = new Error('Esta banda precisa do plano Banda: no plano grátis só uma banda tua tem membros e comentários.');
+        err.status = 403; err.planLimit = true; throw err;
+      }
+      throw e;
+    }
+  }
+
+  // ---------- Plano Banda ----------
+  // O essencial é grátis com 1 banda tua (ser membro de bandas de outros não tem limite). Mais bandas na mesma conta
+  // é do plano Banda. O plano fica em plans/<uid> no Firestore e só se muda na consola (ou, mais tarde, pelo
+  // serviço de pagamentos). Quem já tinha mais de uma banda continua a usá-las; só não cria novas.
+  const FREE_BANDS = 1;
+  const PLAN = { banda: !DEMO && store.get('plan') === 'banda' };
+  async function loadPlan() {
+    if (DEMO || READONLY || !FB_KEY || !(hasToken() || fb)) return PLAN.banda;
+    try {
+      const me = await fbUser();
+      let doc = null;
+      try { doc = await fsFetch(`${await fsBase()}/plans/${encodeURIComponent(me.uid)}`); } catch (e) { if (e.status !== 404) throw e; }
+      const f = (doc && doc.fields) || {};
+      const until = fsVal(f.until);
+      PLAN.banda = fsVal(f.plan) === 'banda' && (!until || Date.parse(until) > Date.now());
+      store.set('plan', PLAN.banda ? 'banda' : null);
+    } catch (e) { /* sem rede ou Firebase por preparar: fica o que já se sabia */ }
+    return PLAN.banda;
+  }
+  const canAddBand = () => PLAN.banda || bands.length < FREE_BANDS;
+
+  const planDlg = $('#plan');
+  function openPlan() {
+    const have = PLAN.banda;
+    const waited = !!store.get('planWait');
+    $('#plan-have').hidden = !have;
+    $('#plan-wait').hidden = have;
+    $('#plan-wait').disabled = waited;
+    $('#plan-wait').textContent = waited ? 'Já estás na lista' : 'Avisa-me quando abrir';
+    $('#plan-status').textContent = have ? '' : waited ? 'Avisamos-te quando o plano Banda abrir.' : 'O plano Banda ainda não está à venda. Avisamos-te no email da tua conta Google quando abrir.';
+    if (bandDlg.open) bandDlg.close();
+    planDlg.showModal();
+  }
+  $('#plan-close').addEventListener('click', () => planDlg.close());
+  $('#band-upsell-go').addEventListener('click', openPlan);
+  $('#band-plan').addEventListener('click', openPlan);
+  // Lista de espera: waitlist/<uid> com o email da conta. Vê-se no Firebase > Firestore Database > waitlist.
+  $('#plan-wait').addEventListener('click', async () => {
+    const btn = $('#plan-wait');
+    btn.disabled = true;
+    $('#plan-status').textContent = 'A guardar…';
+    try {
+      if (!DEMO) {
+        if (!FB_KEY) throw new Error('Falta o Firebase (firebaseApiKey em config.js).');
+        const me = await fbUser();
+        await fsFetch(`${await fsBase()}/waitlist/${encodeURIComponent(me.uid)}`, { method: 'PATCH', body: JSON.stringify(fsFields({ email: me.email || userEmail, created: new Date() })) });
+        store.set('planWait', '1');
+      }
+      btn.textContent = 'Já estás na lista';
+      $('#plan-status').textContent = 'Obrigado! Avisamos-te quando o plano Banda abrir.';
+    } catch (e) {
+      if (e.status === 401 && !e.needLogin) clearSession();
+      btn.disabled = false;
+      $('#plan-status').textContent = 'Não foi possível guardar. ' + fbProblem(e);
+    }
+  });
+
   // A lista de ensaios que os membros veem. Só é escrita quando muda.
   async function writeBandIndex(band, body) {
     await fsFetch(`${await bandPath(band)}/private/index`, { method: 'PATCH', body: JSON.stringify(fsFields({ json: body, updated: new Date() })) });
