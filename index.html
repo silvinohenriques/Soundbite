@@ -25,6 +25,7 @@
 </div>
 <script src="splash.js"></script>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-cut" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/></g></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z" fill="currentColor"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/></symbol>
   <symbol id="i-next" viewBox="0 0 24 24"><path d="M6 6.5v11a1 1 0 0 0 1.55.83L15 13.2V17a1 1 0 0 0 2 0V7a1 1 0 0 0-2 0v3.8L7.55 5.67A1 1 0 0 0 6 6.5Z" fill="currentColor"/></symbol>
@@ -195,6 +196,57 @@
   </div>
 </dialog>
 
+<!-- Partir uma gravação longa em clips: cortes marcados à mão numa forma de onda (tudo no aparelho). -->
+<dialog id="split" class="sheet split-sheet" aria-labelledby="sp-h">
+  <div class="sheet-head">
+    <h2 id="sp-h">Partir em clips</h2>
+    <button id="sp-close" type="button" class="icon-btn" aria-label="Fechar">✕</button>
+  </div>
+  <div class="sheet-body">
+    <p id="sp-info" class="cp-note"></p>
+    <div class="sp-stage">
+      <canvas id="sp-wave" class="sp-wave" aria-label="Forma de onda: toca para escolher o sítio, arrasta para andar"></canvas>
+      <canvas id="sp-over" class="sp-over" aria-label="Gravação inteira"></canvas>
+    </div>
+    <div class="sp-transport">
+      <button id="sp-back" type="button" class="btn small" aria-label="Recuar 5 segundos">−5 s</button>
+      <button id="sp-play" type="button" class="icon-btn sp-play" aria-label="Tocar"><svg><use href="#i-play"/></svg></button>
+      <button id="sp-fwd" type="button" class="btn small" aria-label="Avançar 5 segundos">+5 s</button>
+      <span id="sp-time" class="num sp-time">0:00</span>
+      <span class="sp-zoom">
+        <button id="sp-zout" type="button" class="btn small" aria-label="Ver mais tempo">−</button>
+        <button id="sp-zin" type="button" class="btn small" aria-label="Ver mais perto">+</button>
+      </span>
+    </div>
+    <div class="sp-actions">
+      <button id="sp-cut" type="button" class="btn primary"><svg aria-hidden="true"><use href="#i-cut"/></svg>Cortar aqui</button>
+      <button id="sp-suggest" type="button" class="btn" title="Procura as pausas (silêncio ou conversa) e propõe cortes">Sugerir cortes</button>
+    </div>
+    <div id="sp-sel" class="sp-sel" hidden>
+      <span>Corte em <strong id="sp-sel-t" class="num"></strong></span>
+      <span class="sp-nudge">
+        <button type="button" class="btn small" data-nudge="-1">−1 s</button>
+        <button type="button" class="btn small" data-nudge="-0.1">−0,1</button>
+        <button type="button" class="btn small" data-nudge="0.1">+0,1</button>
+        <button type="button" class="btn small" data-nudge="1">+1 s</button>
+      </span>
+      <button id="sp-uncut" type="button" class="btn small danger">Tirar corte</button>
+    </div>
+    <ol id="sp-clips" class="sp-clips"></ol>
+    <fieldset id="sp-q" class="profiles" hidden>
+      <legend>Qualidade dos clips</legend>
+      <div id="sp-profiles" class="profile-grid"></div>
+    </fieldset>
+    <label class="keep"><input type="checkbox" id="sp-del"> <span><strong>Apagar a gravação inteira no fim</strong><br><span class="muted">Vai para os Apagados, de onde a podes recuperar.</span></span></label>
+    <p class="cp-note">Tudo é feito neste aparelho: o som não é enviado para mais lado nenhum nem analisado por ninguém.</p>
+    <div id="sp-bar" class="cp-bar" hidden><span></span></div>
+    <p id="sp-status" class="cp-note" aria-live="polite"></p>
+  </div>
+  <div class="sheet-foot">
+    <button id="sp-go" type="button" class="btn primary wide" disabled>Criar clips</button>
+  </div>
+</dialog>
+
 <dialog id="rename" class="sheet" aria-labelledby="rn-h">
   <form id="rn-form" method="dialog">
     <div class="sheet-head">
@@ -208,6 +260,10 @@
       <div id="rn-size" class="rn-size">
         <span><span class="muted">Tamanho no <span class="where">Drive</span></span><br><strong id="rn-size-val" class="num"></strong></span>
         <button id="rn-compress" type="button" class="btn">Comprimir…</button>
+      </div>
+      <div id="rn-split-row" class="rn-size">
+        <span><span class="muted">Ensaio gravado de seguida?</span><br><strong>Partir em clips</strong> <em class="plan-soon">Banda</em></span>
+        <button id="rn-split" type="button" class="btn"><svg aria-hidden="true"><use href="#i-cut"/></svg>Partir…</button>
       </div>
       <div id="rn-status" class="muted"></div>
       <div class="rn-del">
@@ -263,10 +319,12 @@
     <button id="plan-close" type="button" class="icon-btn" aria-label="Fechar">✕</button>
   </div>
   <div class="sheet-body">
+    <p id="plan-why" class="banner" hidden><strong>Partir em clips</strong> faz parte do plano Banda, que ainda não está à venda. Entra na lista e avisamos-te quando abrir.</p>
     <p id="plan-have" class="banner" hidden>Tens o plano Banda. Obrigado por apoiares a Soundbite!</p>
     <p class="cp-note">O essencial da Soundbite é grátis e continua a ser: uma banda tua com ensaios, membros, comentários e excertos, sem anúncios.</p>
     <ul class="plan-list">
       <li><strong>Mais bandas na mesma conta</strong><span>Todas as bandas e projetos em que tocas, cada um com a sua pasta no Drive, os seus membros e o seu link.</span></li>
+      <li><strong>Partir gravações em clips</strong><span>Um ensaio gravado de seguida passa a clips com nome próprio, um por música ou por take. Os cortes marcam-se à mão na forma de onda.</span></li>
       <li><strong>Avisos de gravação nova <em class="plan-soon">brevemente</em></strong><span>A banda sabe logo que há um ensaio novo para ouvir.</span></li>
       <li><strong>Cópia de segurança noutro serviço <em class="plan-soon">brevemente</em></strong><span>As gravações ficam guardadas também fora do Google Drive.</span></li>
     </ul>

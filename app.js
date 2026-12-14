@@ -1013,6 +1013,7 @@
     $('#rn-go').disabled = false;
     $('#rn-delete').disabled = false;
     $('#rn-size').hidden = !canCompress(t);
+    $('#rn-split-row').hidden = READONLY;
     $('#rn-size-val').textContent = [fmtSize(t.size) || 'tamanho desconhecido', t.profile && PROFILES[t.profile] ? PROFILES[t.profile].label : ''].filter(Boolean).join(' · ');
     rnDlg.showModal();
   }
@@ -1049,6 +1050,7 @@
     $('#rn-delete').disabled = false;
   });
   $('#rn-compress').addEventListener('click', () => { if (!renaming) return; rnDlg.close(); openCompress(renaming.r, renaming.t); });
+  $('#rn-split').addEventListener('click', () => { if (!renaming) return; rnDlg.close(); openSplit(renaming.r, renaming.t); });
   $('#rn-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!renaming) return;
@@ -1566,6 +1568,628 @@
       try { wakeLock && wakeLock.release(); } catch (e) { /* ok */ }
     }
   });
+
+  // ---------- Partir em clips (plano Banda) ----------
+  // Uma gravação longa (o ensaio todo de seguida) passa a vários clips no mesmo ensaio, cada um com o seu nome.
+  // Os cortes marcam-se à mão numa forma de onda; "Sugerir" procura pausas no volume. Tudo no aparelho: o som não
+  // sai do telemóvel nem é analisado por nenhum serviço.
+  // MP3 (o normal, depois da compressão): corta nos limites das frames, sem voltar a comprimir, por isso não perde
+  // qualidade nem precisa de memória para o áudio todo. Outros formatos: descodifica e comprime cada clip em MP3.
+  const spDlg = $('#split');
+  const SP_BUCKET = 0.05; // segundos por ponto da forma de onda
+  const SP_COLORS = ['#C2650A', '#2F7D53', '#3559C7', '#A23B72', '#0E7C86', '#7A5AF8'];
+  const SP_ZOOM = [600, 300, 120, 60, 30, 15];
+  let SP = null, spSeq = 0;
+  const canSplit = () => DEMO || PLAN.banda;
+
+  // --- MP3: índice das frames (onde começa cada uma), para cortar sem descodificar ---
+  const MP3_BR = [[0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160], [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]];
+  const MP3_SR = { 3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000] };
+  function mp3Head(b, i) {
+    if (i + 4 > b.length || b[i] !== 0xFF || (b[i + 1] & 0xE0) !== 0xE0) return null;
+    const ver = (b[i + 1] >> 3) & 3, layer = (b[i + 1] >> 1) & 3, bri = b[i + 2] >> 4, sri = (b[i + 2] >> 2) & 3;
+    if (ver === 1 || layer !== 1 || bri === 0 || bri === 15 || sri === 3) return null;
+    const v1 = ver === 3, sr = MP3_SR[ver][sri], spf = v1 ? 1152 : 576;
+    return { len: Math.floor(spf / 8 * MP3_BR[v1 ? 1 : 0][bri] * 1000 / sr) + ((b[i + 2] >> 1) & 1), sr, spf };
+  }
+  function mp3Index(ab) {
+    const b = new Uint8Array(ab);
+    let i = 0, end = b.length;
+    if (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) i = 10 + ((b[6] & 127) << 21 | (b[7] & 127) << 14 | (b[8] & 127) << 7 | (b[9] & 127)) + (b[5] & 16 ? 10 : 0);
+    if (end > 128 && b[end - 128] === 0x54 && b[end - 127] === 0x41 && b[end - 126] === 0x47) end -= 128; // "TAG" (ID3v1)
+    let cap = 1 << 15, off = new Uint32Array(cap), n = 0, sr = 0, spf = 0, junk = 0, last = i;
+    while (i < end) {
+      const h = mp3Head(b, i), nx = h ? i + h.len : 0;
+      if (h && h.len > 4 && nx <= end && (!sr || h.sr === sr) && (nx + 4 > end || mp3Head(b, nx))) {
+        if (!sr) {
+          sr = h.sr; spf = h.spf;
+          let tag = ''; for (let k = i + 4; k < Math.min(nx, i + 44); k++) tag += String.fromCharCode(b[k]);
+          if (/Xing|Info|VBRI/.test(tag)) { i = last = nx; continue; } // frame só com metadados, sem som
+        }
+        if (n === cap) { const o = new Uint32Array(cap *= 2); o.set(off); off = o; }
+        off[n++] = i; i = last = nx;
+      } else { junk++; i++; }
+    }
+    if (n < 20 || junk > b.length * 0.05) return null;
+    return { off: off.slice(0, n), n, end: last, fdur: spf / sr };
+  }
+  // Bytes de um bocado [a, b] em segundos, em frames inteiras.
+  function mp3Range(ix, a, b) {
+    const k0 = Math.max(0, Math.min(ix.n - 1, Math.round(a / ix.fdur))), k1 = Math.max(k0 + 1, Math.min(ix.n, Math.round(b / ix.fdur)));
+    return [ix.off[k0], k1 < ix.n ? ix.off[k1] : ix.end];
+  }
+  function decodeWith(ctx, ab) {
+    return new Promise((res, rej) => {
+      const fail = () => rej(new Error('Este formato não pode ser lido neste aparelho.'));
+      const p = ctx.decodeAudioData(ab, res, fail);
+      if (p && p.then) p.then(res, fail);
+    });
+  }
+
+  // --- Forma de onda: volume (RMS) a cada 50 ms ---
+  function spFill(buf, t0) {
+    const sr = buf.sampleRate, nc = buf.numberOfChannels, len = buf.length, per = Math.max(1, Math.round(sr * SP_BUCKET));
+    const chs = []; for (let c = 0; c < nc; c++) chs.push(buf.getChannelData(c));
+    for (let s = 0, j = Math.round(t0 / SP_BUCKET); s < len && j < SP.lv.length; s += per, j++) {
+      const e = Math.min(len, s + per); let sum = 0, cnt = 0;
+      for (let c = 0; c < nc; c++) { const d = chs[c]; for (let k = s; k < e; k += 2) { sum += d[k] * d[k]; cnt++; } }
+      const v = Math.sqrt(sum / (cnt || 1));
+      SP.lv[j] = v; if (v > SP.peak) SP.peak = v;
+    }
+  }
+  async function spPeaksMp3(seq) {
+    const ix = SP.mp3, Ctx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const ctx = new Ctx(1, 22050, 22050);
+    const per = Math.max(1, Math.round(30 / ix.fdur)); // ~30 s de cada vez
+    for (let k = 0; k < ix.n; k += per) {
+      const k1 = Math.min(ix.n, k + per);
+      const ab = await SP.src.slice(ix.off[k], k1 < ix.n ? ix.off[k1] : ix.end).arrayBuffer();
+      if (seq !== spSeq) return;
+      spFill(await decodeWith(ctx, ab), k * ix.fdur);
+      if (seq !== spSeq) return;
+      SP.peaksTo = k1 * ix.fdur;
+      spStatus(`A desenhar a forma de onda… ${Math.round(k1 / ix.n * 100)}%`);
+      spDraw();
+    }
+  }
+
+  // --- Abrir ---
+  async function openSplit(r, t) {
+    if (!canSplit() && !(await loadPlan())) { openPlan('split'); return; }
+    if (!audio.paused) audio.pause();
+    spFree();
+    const seq = ++spSeq;
+    SP = { seq, r, t, dur: 0, segs: [], sel: -1, v0: 0, span: 0, lv: null, peak: 1e-4, peaksTo: 0, cur: 0, stopAt: 0, busy: false, done: false, ready: false, mp3: null, buf: null, src: null, url: null };
+    const bits = [t.duration ? fmtDur(t.duration) : '', fmtSize(t.size), t.profile && PROFILES[t.profile] ? PROFILES[t.profile].label : ''].filter(Boolean);
+    $('#sp-info').innerHTML = `<strong>${esc(t.name)}</strong><br>${esc(bits.join(' · '))}`;
+    $('#sp-del').checked = false;
+    $('#sp-go').textContent = 'Criar clips';
+    $('#sp-q').hidden = true;
+    spStatus(`A descarregar do ${where()}…`, 0);
+    spRender();
+    spDlg.showModal();
+    try {
+      const blob = t.demo && !t.blobUrl ? await demoRehearsal() : await downloadFile(t, (p) => { if (seq === spSeq) spStatus(`A descarregar… ${Math.round(p * 100)}%`, p); });
+      if (seq !== spSeq) return;
+      SP.src = blob;
+      spStatus('A preparar…', null);
+      const ix = mp3Index(await blob.arrayBuffer());
+      if (seq !== spSeq) return;
+      if (ix) { SP.mp3 = ix; SP.dur = ix.n * ix.fdur; }
+      else {
+        if ((t.duration || 0) > 5400 || blob.size > 400e6) spStatus('Gravação muito longa: no telemóvel pode faltar memória. Se falhar, faz isto no computador.');
+        SP.buf = await decode(blob);
+        if (seq !== spSeq) return;
+        SP.dur = SP.buf.duration;
+        spProfiles();
+      }
+      SP.lv = new Float32Array(Math.ceil(SP.dur / SP_BUCKET) + 1);
+      SP.span = SP.dur;
+      SP.segs = [{ a: 0, b: SP.dur, name: '', keep: true }];
+      SP.url = URL.createObjectURL(blob);
+      spEl().src = SP.url;
+      SP.ready = true;
+      spRender();
+      if (SP.buf) { spFill(SP.buf, 0); SP.peaksTo = SP.dur; }
+      else {
+        try { await spPeaksMp3(seq); }
+        catch (e) { // sem descodificar aos bocados: lê tudo de uma vez só para a forma de onda
+          if (seq !== spSeq) return;
+          spFill(await decode(blob), 0); SP.peaksTo = SP.dur;
+        }
+      }
+      if (seq !== spSeq) return;
+      SP.peaksTo = SP.dur;
+      spStatus(SP.mp3 ? 'Toca na forma de onda para ouvir a partir daí e carrega em «Cortar aqui» onde começa cada música ou take. Os clips ficam com a mesma qualidade, sem voltar a comprimir.'
+        : 'Toca na forma de onda para ouvir a partir daí e carrega em «Cortar aqui» onde começa cada música ou take.');
+      spRender();
+    } catch (e) {
+      if (seq !== spSeq) return;
+      if (e.status === 401) clearSession();
+      spStatus(e.message || String(e), null);
+    }
+  }
+  function spFree() {
+    if (!SP) return;
+    if (SP.el) { SP.el.pause(); SP.el.removeAttribute('src'); }
+    if (SP.url) URL.revokeObjectURL(SP.url);
+    SP.buf = null; SP.src = null;
+  }
+  function spStatus(msg, pct) {
+    $('#sp-status').textContent = msg || '';
+    $('#sp-bar').hidden = pct == null;
+    if (pct != null) $('#sp-bar span').style.width = Math.round(pct * 100) + '%';
+  }
+  function spProfiles() {
+    const def = ['leve', 'normal', 'estudio'].includes(SP.t.profile) ? SP.t.profile : (store.get('profile') && store.get('profile') !== 'original' ? store.get('profile') : 'normal');
+    $('#sp-profiles').innerHTML = ['leve', 'normal', 'estudio'].map((k) => `
+      <label class="profile"><input type="radio" name="sp-profile" value="${k}"${k === def ? ' checked' : ''}>
+        <strong>${esc(PROFILES[k].label)}</strong><span>${esc(PROFILES[k].desc)}</span></label>`).join('');
+    $('#sp-q').hidden = false;
+  }
+
+  // --- Clips (segmentos entre cortes) ---
+  const spColor = (i) => SP_COLORS[Math.max(0, spKept().indexOf(SP.segs[i])) % SP_COLORS.length]; // cor pelo número do clip
+  const spSegAt = (t) => { const s = SP.segs; for (let i = 0; i < s.length; i++) if (t < s[i].b) return i; return s.length - 1; };
+  const spKept = () => SP.segs.filter((s) => s.keep);
+  const fmtDurP = (s) => { s = Math.max(0, s || 0); const m = Math.floor(s / 60), x = s - m * 60; return `${m}:${x < 10 ? '0' : ''}${x.toFixed(1).replace('.', ',')}`; };
+  function spDefaultName(s) { return `${SP.t.name} – parte ${spKept().indexOf(s) + 1}`; }
+  const spName = (s) => (s.name || '').replace(/[\/\\]/g, '-').replace(/\s+/g, ' ').trim() || spDefaultName(s);
+
+  function spCutAt(t) {
+    if (!SP || !SP.ready) return;
+    t = Math.round(t * 10) / 10;
+    const i = spSegAt(t), s = SP.segs[i];
+    if (t - s.a < 1 || s.b - t < 1) { toast(t < 1 || SP.dur - t < 1 ? 'Muito perto do princípio ou do fim.' : 'Já há um corte aí perto.'); return; }
+    SP.segs.splice(i + 1, 0, { a: t, b: s.b, name: '', keep: s.keep });
+    s.b = t;
+    SP.sel = i;
+    spRender();
+  }
+  function spUncut(c) {
+    const s = SP.segs[c], n = SP.segs[c + 1]; if (!s || !n) return;
+    s.b = n.b; s.name = s.name || n.name; s.keep = s.keep || n.keep;
+    SP.segs.splice(c + 1, 1);
+    SP.sel = -1;
+    spRender();
+  }
+  function spMoveCut(c, t) {
+    const s = SP.segs[c], n = SP.segs[c + 1]; if (!s || !n) return;
+    t = Math.max(s.a + 1, Math.min(n.b - 1, Math.round(t * 10) / 10));
+    s.b = n.a = t;
+  }
+
+  // Sugestões: zonas mais baixas do que a música (silêncio ou conversa) durante pelo menos 4 s.
+  // Pausas compridas ficam como bocados por guardar (a conversa entre takes); as curtas levam um corte ao meio.
+  function spSuggest() {
+    const lv = SP.lv, n = Math.min(lv.length, Math.floor(SP.dur / SP_BUCKET));
+    const W = 20; // média de 1 s
+    const db = new Float32Array(n);
+    let acc = 0;
+    for (let i = 0; i < n; i++) { acc += lv[i]; if (i >= W) acc -= lv[i - W]; db[i] = 20 * Math.log10(acc / Math.min(i + 1, W) + 1e-5); }
+    const sorted = Array.from(db).sort((a, b) => a - b), q = (p) => sorted[Math.floor(p * (n - 1))];
+    const lo = q(0.05), hi = q(0.85);
+    if (hi - lo < 6) return null; // sem diferença clara entre música e pausas
+    const thr = lo + (hi - lo) * 0.4, minQ = 4 / SP_BUCKET;
+    const quiet = [];
+    for (let i = 0; i < n;) {
+      if (db[i] >= thr) { i++; continue; }
+      let j = i; while (j < n && db[j] < thr) j++;
+      if (j - i >= minQ) quiet.push([i * SP_BUCKET, j * SP_BUCKET]);
+      i = j;
+    }
+    const segs = [];
+    let a = 0, tailOff = false;
+    const push = (b, keep) => { if (b - a >= 1) segs.push({ a, b, name: '', keep }); a = b; };
+    quiet.forEach(([q0, q1]) => {
+      if (q0 <= 0.5) push(Math.max(1, q1 - 1.5), false); // pausa no princípio: fica de fora
+      else if (q1 >= SP.dur - 1) { push(Math.min(SP.dur - 1, q0 + 1.5), true); tailOff = true; } // pausa no fim
+      else if (q1 - q0 >= 12) { push(q0 + 1.5, true); push(q1 - 1.5, false); } // conversa entre takes: fica de fora
+      else push((q0 + q1) / 2, true);
+    });
+    if (SP.dur - a >= 1) segs.push({ a, b: SP.dur, name: '', keep: !tailOff });
+    else if (segs.length) segs[segs.length - 1].b = SP.dur;
+    segs.forEach((s) => { if (s.keep && s.b - s.a < 20) s.keep = false; }); // bocados muito curtos: provavelmente barulho
+    return segs.length > 1 ? segs : null;
+  }
+
+  // --- Desenho ---
+  function spCanvas(c) {
+    const dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+    if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+    const ctx = c.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+  function spLevel(t0, t1) {
+    const lv = SP.lv, i0 = Math.max(0, Math.floor(t0 / SP_BUCKET)), i1 = Math.min(lv.length, Math.max(i0 + 1, Math.ceil(t1 / SP_BUCKET)));
+    let m = 0; for (let i = i0; i < i1; i++) if (lv[i] > m) m = lv[i];
+    return Math.min(1, Math.sqrt(m / SP.peak));
+  }
+  function spBars(ctx, w, top, bh, v0, span, bw) {
+    const css = getComputedStyle(spDlg), muted = css.getPropertyValue('--muted').trim(), line = css.getPropertyValue('--line').trim();
+    const mid = top + bh / 2;
+    for (let px = 0; px < w; px += bw + 1) {
+      const t0 = v0 + px / w * span, t1 = v0 + (px + bw + 1) / w * span;
+      if (t0 >= SP.dur) break;
+      const done = SP.lv && t0 < SP.peaksTo;
+      const hh = Math.max(1, (done ? spLevel(t0, t1) : 0.04) * bh / 2 * 0.96);
+      const i = spSegAt(t0), s = SP.segs[i];
+      ctx.fillStyle = !done ? line : s.keep ? spColor(i) : muted;
+      ctx.globalAlpha = done && !s.keep ? 0.45 : 1;
+      ctx.fillRect(px, mid - hh, bw, hh * 2);
+    }
+    ctx.globalAlpha = 1;
+  }
+  function spDraw() {
+    if (!SP || !spDlg.open) return;
+    const css = getComputedStyle(spDlg), ink = css.getPropertyValue('--ink').trim(), muted = css.getPropertyValue('--muted').trim(),
+      acc = css.getPropertyValue('--accent').trim(), red = css.getPropertyValue('--danger').trim(), surf = css.getPropertyValue('--surface').trim();
+    // Vista de perto
+    let { ctx, w, h } = spCanvas($('#sp-wave'));
+    const v0 = SP.v0, span = SP.span || 1, X = (t) => (t - v0) / span * w;
+    const top = 22, bh = h - top - 18;
+    if (!SP.ready) {
+      ctx.fillStyle = muted; ctx.font = '500 13px Inter, system-ui, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('A preparar a forma de onda…', w / 2, h / 2 + 4);
+      spCanvas($('#sp-over'));
+      return;
+    }
+    SP.segs.forEach((s, i) => {
+      const a = Math.max(0, X(s.a)), b = Math.min(w, X(s.b)); if (b <= 0 || a >= w) return;
+      if (s.keep) { ctx.fillStyle = spColor(i); ctx.globalAlpha = 0.1; ctx.fillRect(a, top, b - a, bh); ctx.globalAlpha = 1; }
+    });
+    spBars(ctx, w, top, bh, v0, span, 2);
+    // Etiquetas dos clips
+    ctx.font = '600 11px Inter, system-ui, sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+    SP.segs.forEach((s, i) => {
+      const a = Math.max(0, X(s.a)) + 4, b = Math.min(w, X(s.b)) - 4; if (b - a < 18) return;
+      const k = spKept().indexOf(s);
+      const label = s.keep ? `${k + 1}${s.name ? ' · ' + s.name : ''}` : 'fora';
+      const full = ctx.measureText(label).width + 12;
+      if (!s.keep && full > b - a) return; // "fora" não cabe: fica só a cor cinzenta
+      const tw = Math.min(b - a, full);
+      ctx.fillStyle = s.keep ? spColor(i) : muted; ctx.globalAlpha = s.keep ? 1 : 0.5;
+      ctx.beginPath(); ctx.roundRect ? ctx.roundRect(a, 3, tw, 16, 8) : ctx.rect(a, 3, tw, 16); ctx.fill(); ctx.globalAlpha = 1;
+      ctx.save(); ctx.beginPath(); ctx.rect(a, 3, tw - 6, 16); ctx.clip();
+      ctx.fillStyle = '#fff'; ctx.fillText(label, a + 6, 11.5); ctx.restore();
+    });
+    // Cortes
+    SP.segs.slice(1).forEach((s, c) => {
+      const x = X(s.a); if (x < -8 || x > w + 8) return;
+      const sel = c === SP.sel;
+      ctx.fillStyle = sel ? acc : ink;
+      ctx.fillRect(x - (sel ? 1.5 : 1), top - 2, sel ? 3 : 2, bh + 4);
+      ctx.beginPath(); ctx.arc(x, top + bh + 6, sel ? 7 : 5, 0, Math.PI * 2); ctx.fill();
+      if (sel) { ctx.fillStyle = surf; ctx.beginPath(); ctx.arc(x, top + bh + 6, 2.5, 0, Math.PI * 2); ctx.fill(); }
+    });
+    // Onde se está a ouvir
+    const px = X(SP.cur);
+    if (px >= 0 && px <= w) {
+      ctx.fillStyle = red; ctx.fillRect(px - 1, top - 4, 2, bh + 8);
+      ctx.beginPath(); ctx.moveTo(px - 5, top - 6); ctx.lineTo(px + 5, top - 6); ctx.lineTo(px, top); ctx.fill();
+    }
+    ctx.fillStyle = muted; ctx.font = '500 10.5px Inter, system-ui, sans-serif'; ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left'; ctx.fillText(fmtDur(v0) || '0:00', 2, h - 2);
+    ctx.textAlign = 'right'; ctx.fillText(fmtDur(v0 + span), w - 2, h - 2);
+    // Gravação inteira, com a janela da vista de perto
+    ({ ctx, w, h } = spCanvas($('#sp-over')));
+    spBars(ctx, w, 3, h - 6, 0, SP.dur, 1);
+    SP.segs.slice(1).forEach((s) => { ctx.fillStyle = ink; ctx.fillRect(s.a / SP.dur * w - 0.5, 0, 1.5, h); });
+    if (span < SP.dur) {
+      const a = v0 / SP.dur * w, b = (v0 + span) / SP.dur * w;
+      ctx.strokeStyle = ink; ctx.lineWidth = 1.5; ctx.strokeRect(a + 0.75, 0.75, Math.max(3, b - a - 1.5), h - 1.5);
+    }
+    ctx.fillStyle = red; ctx.fillRect(SP.cur / SP.dur * w - 1, 0, 2, h);
+  }
+  function spTime() {
+    $('#sp-time').textContent = SP && SP.dur ? fmtDurP(SP.cur) : '0:00';
+    const playing = SP && SP.el && !SP.el.paused;
+    $('#sp-play use').setAttribute('href', playing ? '#i-pause' : '#i-play');
+    $('#sp-play').setAttribute('aria-label', playing ? 'Pausa' : 'Tocar');
+  }
+  function spRender() {
+    const ok = SP && SP.ready, busy = SP && SP.busy;
+    ['#sp-play', '#sp-back', '#sp-fwd', '#sp-cut', '#sp-zin', '#sp-zout'].forEach((s) => { $(s).disabled = !ok || busy; });
+    $('#sp-zin').disabled = !ok || busy || SP.span <= SP_ZOOM[SP_ZOOM.length - 1];
+    $('#sp-zout').disabled = !ok || busy || SP.span >= SP.dur;
+    $('#sp-suggest').disabled = !ok || busy || SP.peaksTo < SP.dur;
+    const sel = ok && SP.sel >= 0 && SP.sel < SP.segs.length - 1;
+    $('#sp-sel').hidden = !sel || busy;
+    if (sel) $('#sp-sel-t').textContent = fmtDurP(SP.segs[SP.sel + 1].a);
+    spClips();
+    const k = ok ? spKept().length : 0;
+    $('#sp-go').disabled = !SP || (!SP.done && (!ok || busy || !k || SP.segs.length < 2));
+    if (SP && !SP.done) $('#sp-go').textContent = k ? `Criar ${k} ${k === 1 ? 'clip' : 'clips'}` : 'Criar clips';
+    spTime();
+    spDraw();
+  }
+  function spClips() {
+    const list = $('#sp-clips');
+    if (!SP || !SP.ready || SP.segs.length < 2) {
+      list.innerHTML = SP && SP.ready ? '<li class="sp-empty muted">Ainda sem cortes. Cada corte divide a gravação em duas partes; cada parte passa a ser um clip.</li>' : '';
+      return;
+    }
+    const busy = SP.busy || SP.done;
+    list.innerHTML = SP.segs.map((s, i) => {
+      const k = spKept().indexOf(s);
+      return `<li class="sp-clip${s.keep ? '' : ' off'}">
+        <span class="sp-dot" style="--c:${s.keep ? spColor(i) : 'var(--muted)'}">${s.keep ? k + 1 : '–'}</span>
+        <div class="sp-cmain">
+          <input type="text" data-spname="${i}" value="${esc(s.name)}" placeholder="${esc(s.keep ? spDefaultName(s) : 'Fica de fora')}" maxlength="120" autocomplete="off" enterkeyhint="done" aria-label="Nome do clip ${k + 1}"${s.keep && !busy ? '' : ' disabled'}>
+          <span class="muted num">${fmtDur(s.a) || '0:00'} – ${fmtDur(s.b)} · ${fmtDur(s.b - s.a)}</span>
+        </div>
+        <button type="button" class="icon-btn" data-spplay="${i}" aria-label="Ouvir esta parte"><svg><use href="#i-play"/></svg></button>
+        <label class="sp-keep"><input type="checkbox" data-spkeep="${i}"${s.keep ? ' checked' : ''}${busy ? ' disabled' : ''}>Guardar</label>
+        <div class="take" data-sptake="${i}" hidden></div>
+      </li>`;
+    }).join('');
+    spTakes();
+  }
+  // Nomes repetidos (entre os clips ou no ensaio): sugere "take N", como ao carregar.
+  function spTakes() {
+    const names = SP.r.tracks.filter((x) => x !== SP.t || !$('#sp-del').checked).map((x) => x.name);
+    SP.segs.forEach((s, i) => {
+      const box = document.querySelector(`[data-sptake="${i}"]`);
+      if (!s.keep) { if (box) box.hidden = true; return; }
+      const nm = spName(s);
+      const sug = s.name.trim() && !SP.busy && !SP.done ? takeSuggestion(nm, names) : null;
+      names.push(nm);
+      s.take = sug ? sug.name : '';
+      if (box) { box.innerHTML = takeHint(sug, `data-sptakeuse="${i}"`); box.hidden = !sug; }
+    });
+  }
+
+  // --- Ouvir ---
+  function spEl() {
+    if (!SP.el) {
+      const el = SP.el = new Audio(); el.preload = 'auto'; el.playsInline = true;
+      el.addEventListener('play', () => { spTime(); requestAnimationFrame(spTick); });
+      el.addEventListener('pause', spTime);
+    }
+    return SP.el;
+  }
+  function spTick() {
+    if (!SP || !SP.el || SP.el.paused) { spTime(); spDraw(); return; }
+    SP.cur = SP.el.currentTime;
+    if (SP.stopAt && SP.cur >= SP.stopAt) { SP.el.pause(); SP.stopAt = 0; }
+    if (SP.span < SP.dur && (SP.cur > SP.v0 + SP.span * 0.95 || SP.cur < SP.v0)) spView(SP.cur - SP.span * 0.1);
+    spTime(); spDraw();
+    requestAnimationFrame(spTick);
+  }
+  function spSeek(t) {
+    SP.cur = Math.max(0, Math.min(SP.dur - 0.05, t));
+    SP.stopAt = 0;
+    if (SP.el) try { SP.el.currentTime = SP.cur; } catch (e) { /* ainda sem metadados */ }
+    spTime(); spDraw();
+  }
+  function spView(v0) { SP.v0 = Math.max(0, Math.min(SP.dur - SP.span, v0)); }
+  function spZoom(dir) {
+    const spans = [SP.dur, ...SP_ZOOM.filter((s) => s < SP.dur * 0.8)];
+    let i = spans.findIndex((s) => s <= SP.span + 0.01); if (i < 0) i = 0;
+    i = Math.max(0, Math.min(spans.length - 1, i + dir));
+    const focus = SP.sel >= 0 && SP.segs[SP.sel + 1] ? SP.segs[SP.sel + 1].a : SP.cur;
+    SP.span = spans[i];
+    spView(focus - SP.span / 2);
+    spRender();
+  }
+
+  // --- Gestos na forma de onda: tocar = ouvir dali / escolher um corte; arrastar = andar ou mover o corte ---
+  (() => {
+    const c = $('#sp-wave');
+    let g = null;
+    const tAt = (x) => SP.v0 + x / c.clientWidth * SP.span;
+    c.addEventListener('pointerdown', (e) => {
+      if (!SP || !SP.ready || SP.busy || SP.done) return;
+      const r = c.getBoundingClientRect(), x = e.clientX - r.left;
+      let cut = -1, best = 16;
+      SP.segs.slice(1).forEach((s, i) => { const d = Math.abs((s.a - SP.v0) / SP.span * r.width - x); if (d < best) { best = d; cut = i; } });
+      g = { x0: e.clientX, v0: SP.v0, cut, moved: false };
+      c.setPointerCapture(e.pointerId);
+    });
+    c.addEventListener('pointermove', (e) => {
+      if (!g) return;
+      const dx = e.clientX - g.x0;
+      if (!g.moved && Math.abs(dx) < 6) return;
+      g.moved = true;
+      if (g.cut >= 0) { SP.sel = g.cut; spMoveCut(g.cut, tAt(e.clientX - c.getBoundingClientRect().left)); $('#sp-sel').hidden = false; $('#sp-sel-t').textContent = fmtDurP(SP.segs[g.cut + 1].a); spDraw(); }
+      else if (SP.span < SP.dur) { spView(g.v0 - dx / c.clientWidth * SP.span); spDraw(); }
+    });
+    const end = (e) => {
+      if (!g) return;
+      const was = g; g = null;
+      if (was.moved) { spRender(); return; }
+      if (was.cut >= 0) { SP.sel = was.cut; spRender(); return; }
+      SP.sel = -1;
+      spSeek(tAt(e.clientX - c.getBoundingClientRect().left));
+      spRender();
+    };
+    c.addEventListener('pointerup', end);
+    c.addEventListener('pointercancel', () => { g = null; });
+    const o = $('#sp-over');
+    let og = false;
+    const overAt = (e) => { const r = o.getBoundingClientRect(); const t = (e.clientX - r.left) / r.width * SP.dur; spView(t - SP.span / 2); spSeek(t); };
+    o.addEventListener('pointerdown', (e) => { if (!SP || !SP.ready || SP.busy) return; og = true; o.setPointerCapture(e.pointerId); overAt(e); });
+    o.addEventListener('pointermove', (e) => { if (og) overAt(e); });
+    o.addEventListener('pointerup', () => { og = false; });
+    o.addEventListener('pointercancel', () => { og = false; });
+    window.addEventListener('resize', () => spDraw());
+  })();
+
+  $('#sp-play').addEventListener('click', () => {
+    if (!SP || !SP.ready) return;
+    const el = spEl();
+    if (el.paused) { SP.stopAt = 0; try { el.currentTime = SP.cur; } catch (e) { /* ok */ } el.play().catch((e) => toast(e.message)); }
+    else el.pause();
+  });
+  $('#sp-back').addEventListener('click', () => SP && spSeek((SP.el && !SP.el.paused ? SP.el.currentTime : SP.cur) - 5));
+  $('#sp-fwd').addEventListener('click', () => SP && spSeek((SP.el && !SP.el.paused ? SP.el.currentTime : SP.cur) + 5));
+  $('#sp-zin').addEventListener('click', () => spZoom(1));
+  $('#sp-zout').addEventListener('click', () => spZoom(-1));
+  $('#sp-cut').addEventListener('click', () => { if (SP) spCutAt(SP.el && !SP.el.paused ? SP.el.currentTime : SP.cur); });
+  $('#sp-uncut').addEventListener('click', () => { if (SP && SP.sel >= 0) spUncut(SP.sel); });
+  $('#sp-sel').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-nudge]'); if (!b || !SP || SP.sel < 0) return;
+    spMoveCut(SP.sel, SP.segs[SP.sel + 1].a + Number(b.dataset.nudge));
+    spSeek(SP.segs[SP.sel + 1].a - 2); // ouve-se o corte logo a seguir
+    spRender();
+  });
+  $('#sp-suggest').addEventListener('click', () => {
+    if (!SP || !SP.ready) return;
+    const btn = $('#sp-suggest');
+    if (SP.segs.length > 1 && !btn.dataset.armed) {
+      btn.dataset.armed = '1'; btn.textContent = 'Substituir cortes?';
+      setTimeout(() => { delete btn.dataset.armed; btn.textContent = 'Sugerir cortes'; }, 4000);
+      return;
+    }
+    delete btn.dataset.armed; btn.textContent = 'Sugerir cortes';
+    const segs = spSuggest();
+    if (!segs) { toast('Não encontrei pausas claras. Marca os cortes à mão.'); return; }
+    SP.segs = segs; SP.sel = -1;
+    const k = spKept().length;
+    toast(`${segs.length - 1} ${segs.length === 2 ? 'corte sugerido' : 'cortes sugeridos'}: ${k} ${k === 1 ? 'clip' : 'clips'}. Ouve cada um e acerta o que for preciso.`);
+    spRender();
+  });
+  $('#sp-clips').addEventListener('input', (e) => {
+    const i = e.target.dataset.spname; if (i == null || !SP) return;
+    SP.segs[i].name = e.target.value;
+    spTakes(); spDraw();
+  });
+  $('#sp-clips').addEventListener('change', (e) => {
+    const i = e.target.dataset.spkeep; if (i == null || !SP) return;
+    SP.segs[i].keep = e.target.checked;
+    spRender();
+  });
+  $('#sp-clips').addEventListener('click', (e) => {
+    if (!SP) return;
+    const tk = e.target.closest('[data-sptakeuse]');
+    if (tk) { const s = SP.segs[tk.dataset.sptakeuse]; if (s && s.take) { s.name = s.take; spRender(); } return; }
+    const p = e.target.closest('[data-spplay]'); if (!p) return;
+    const s = SP.segs[p.dataset.spplay];
+    if (SP.span < SP.dur) spView(s.a - SP.span * 0.1);
+    spSeek(s.a);
+    SP.stopAt = s.b;
+    spEl().play().catch((err) => toast(err.message));
+  });
+  $('#sp-del').addEventListener('change', () => SP && SP.ready && spTakes());
+
+  const spClose = () => {
+    if (SP && SP.busy) { toast('Espera que os clips fiquem prontos.'); return; }
+    spSeq++; spFree(); spDlg.close();
+  };
+  $('#sp-close').addEventListener('click', spClose);
+  spDlg.addEventListener('cancel', (e) => { e.preventDefault(); spClose(); });
+
+  // --- Criar os clips ---
+  $('#sp-go').addEventListener('click', async () => {
+    if (!SP) return;
+    if (SP.done) { spClose(); return; }
+    if (SP.busy || !SP.ready) return;
+    const { r, t } = SP;
+    const clips = spKept().map((s) => ({ s, name: spName(s) }));
+    if (!clips.length) return;
+    const key = SP.mp3 ? null : (($('input[name="sp-profile"]:checked') || {}).value || 'normal');
+    const del = $('#sp-del').checked;
+    const live = !DEMO && !t.demo;
+    if (SP.el) SP.el.pause();
+    SP.busy = true; SP.sel = -1; spRender();
+    let wakeLock = null;
+    try { wakeLock = navigator.wakeLock && await navigator.wakeLock.request('screen'); } catch (e) { /* opcional */ }
+    let ok = 0, parentId = null;
+    try {
+      // Gravações soltas: os clips vão para um ensaio com a data da gravação.
+      if (live) parentId = r.loose ? await ensureRehearsalFolder(r.date, 'Ensaio') : r.id;
+      for (const [n, c] of clips.entries()) {
+        const head = clips.length > 1 ? `Clip ${n + 1} de ${clips.length}` : 'Clip';
+        const p0 = n / clips.length, p1 = (n + 1) / clips.length;
+        let blob, profile;
+        if (SP.mp3) {
+          const [x0, x1] = mp3Range(SP.mp3, c.s.a, c.s.b);
+          blob = SP.src.slice(x0, x1, 'audio/mpeg');
+          profile = t.profile || 'original';
+        } else {
+          spStatus(`${head}: a comprimir…`, p0);
+          blob = (await encodeRange(SP.buf, key, c.s.a, c.s.b, (p) => spStatus(`${head}: a comprimir… ${Math.round(p * 100)}%`, p0 + (p1 - p0) * (live ? 0.5 : 1) * p))).blob;
+          profile = key;
+        }
+        const duration = c.s.b - c.s.a;
+        if (live) {
+          const base = SP.mp3 ? 0 : 0.5;
+          spStatus(`${head}: a enviar para o ${where()}…`, p0 + (p1 - p0) * base);
+          await (dbxBand() ? dbxUpload : uploadToDrive)(blob, c.name + '.mp3', parentId,
+            { duration: String(Math.round(duration)), profile, originalSize: String(blob.size) },
+            (p) => spStatus(`${head}: a enviar… ${Math.round(p * 100)}%`, p0 + (p1 - p0) * (base + (1 - base) * p)));
+        } else {
+          r.tracks.push({ id: 'sp' + Date.now() + n, name: c.name, duration, size: blob.size, profile, blobUrl: URL.createObjectURL(blob), demo: true });
+        }
+        ok++;
+      }
+      if (del) { spStatus('A pôr a gravação inteira nos Apagados…', 1); await deleteTrack(r, t); }
+      SP.done = true;
+      spStatus(`Pronto: ${ok} ${ok === 1 ? 'clip criado' : 'clips criados'} em ${rehLabel(r)}.${del ? ' A gravação inteira foi para os Apagados.' : ' A gravação inteira ficou como estava.'}`, 1);
+      $('#sp-go').textContent = 'Fechar';
+      toast(`${ok} ${ok === 1 ? 'clip criado' : 'clips criados'}.`);
+      if (live) { S.open.clear(); await load(); const nr = S.rehearsals.find((x) => x.id === parentId); if (nr) S.open.add(nr.id); }
+      else { r.tracks.sort((a, b) => a.name.localeCompare(b.name, 'pt', { numeric: true })); S.open.add(r.id); }
+      render();
+      if (live) syncIndex();
+    } catch (e) {
+      if (e.status === 401) clearSession();
+      spStatus((ok ? `${ok} ${ok === 1 ? 'clip ficou guardado' : 'clips ficaram guardados'}, mas depois houve um erro: ` : '') + (e.message || String(e)), null);
+      if (ok) { SP.done = true; $('#sp-go').textContent = 'Fechar'; if (live) load(); }
+    } finally {
+      SP.busy = false;
+      spRender();
+      try { wakeLock && wakeLock.release(); } catch (e) { /* ok */ }
+    }
+  });
+
+  // Demonstração: um "ensaio" sintético com conversa, a mesma música duas vezes e outra música.
+  let demoRehUrl = null;
+  async function demoRehearsal() {
+    if (demoRehUrl) return (await fetch(demoRehUrl)).blob();
+    const sr = 22050, plan = [['talk', 5], ['A', 40], ['talk', 14], ['A', 38], ['quiet', 6], ['B', 44], ['talk', 6]];
+    const secs = plan.reduce((a, p) => a + p[1], 0);
+    const Ctx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const ctx = new Ctx(1, sr * secs, sr);
+    const noise = ctx.createBuffer(1, sr * 2, sr); const nd = noise.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+    const songs = { A: [[220, 277.2, 329.6], [196, 246.9, 293.7], [174.6, 220, 261.6], [196, 246.9, 293.7]], B: [[146.8, 174.6, 220], [130.8, 164.8, 196], [116.5, 146.8, 174.6], [130.8, 164.8, 196]] };
+    let t0 = 0;
+    plan.forEach(([kind, len]) => {
+      if (kind === 'talk') {
+        for (let s = t0; s < t0 + len - 0.5; s += 0.7) {
+          const src = ctx.createBufferSource(); src.buffer = noise;
+          const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 500 + Math.random() * 600; f.Q.value = 3;
+          const g = ctx.createGain(); g.gain.setValueAtTime(0, s); g.gain.linearRampToValueAtTime(0.05 + Math.random() * 0.05, s + 0.1); g.gain.linearRampToValueAtTime(0, s + 0.5);
+          src.connect(f).connect(g).connect(ctx.destination); src.start(s); src.stop(s + 0.6);
+        }
+      } else if (songs[kind]) {
+        const ch = songs[kind], beat = kind === 'A' ? 0.5 : 0.42;
+        for (let s = t0, bar = 0; s < t0 + len - 0.5; s += beat * 4, bar++) {
+          ch[bar % 4].forEach((fr) => {
+            const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = fr;
+            const g = ctx.createGain(); g.gain.setValueAtTime(0, s); g.gain.linearRampToValueAtTime(0.06, s + 0.03); g.gain.exponentialRampToValueAtTime(0.02, s + beat * 4);
+            o.connect(g).connect(ctx.destination); o.start(s); o.stop(s + beat * 4);
+          });
+          for (let b = 0; b < 4; b++) {
+            const tb = s + b * beat;
+            const k = ctx.createOscillator(); k.frequency.setValueAtTime(110, tb); k.frequency.exponentialRampToValueAtTime(40, tb + 0.15);
+            const kg = ctx.createGain(); kg.gain.setValueAtTime(0.6, tb); kg.gain.exponentialRampToValueAtTime(0.001, tb + 0.22);
+            k.connect(kg).connect(ctx.destination); k.start(tb); k.stop(tb + 0.25);
+            const hs = ctx.createBufferSource(); hs.buffer = noise; const hf = ctx.createBiquadFilter(); hf.type = 'highpass'; hf.frequency.value = 6000;
+            const hg = ctx.createGain(); hg.gain.setValueAtTime(0.12, tb + beat / 2); hg.gain.exponentialRampToValueAtTime(0.001, tb + beat / 2 + 0.06);
+            hs.connect(hf).connect(hg).connect(ctx.destination); hs.start(tb + beat / 2); hs.stop(tb + beat / 2 + 0.08);
+          }
+        }
+      }
+      t0 += len;
+    });
+    const buf = await new Promise((res, rej) => { const p = ctx.startRendering(); if (p && p.then) p.then(res, rej); else ctx.oncomplete = (e) => res(e.renderedBuffer); });
+    const blob = wavBlob([buf.getChannelData(0)], sr);
+    demoRehUrl = URL.createObjectURL(blob);
+    return blob;
+  }
 
   // ---------- Bandas: trocar, mudar o nome, criar ----------
   // O nome da banda no topo abre esta folha. Cada banda tem a sua pasta no Drive, os seus ensaios e o seu link da banda.
@@ -2496,8 +3120,9 @@
   const canAddBand = () => PLAN.banda || bands.length < FREE_BANDS;
 
   const planDlg = $('#plan');
-  function openPlan() {
+  function openPlan(why) {
     const have = PLAN.banda;
+    $('#plan-why').hidden = have || why !== 'split';
     const waited = !!store.get('planWait');
     $('#plan-have').hidden = !have;
     $('#plan-wait').hidden = have;
@@ -2508,8 +3133,8 @@
     planDlg.showModal();
   }
   $('#plan-close').addEventListener('click', () => planDlg.close());
-  $('#band-upsell-go').addEventListener('click', openPlan);
-  $('#band-plan').addEventListener('click', openPlan);
+  $('#band-upsell-go').addEventListener('click', () => openPlan());
+  $('#band-plan').addEventListener('click', () => openPlan());
   // Lista de espera: waitlist/<uid> com o email da conta. Vê-se no Firebase > Firestore Database > waitlist.
   $('#plan-wait').addEventListener('click', async () => {
     const btn = $('#plan-wait');
@@ -2996,30 +3621,43 @@
     return new Worker('encoder-worker.js');
   }
 
-  async function compress(file, key, onProgress) {
-    const p = PROFILES[key];
-    const buf = await decode(file);
+  // PCM de um bocado do áudio [s0, s1) (em amostras), já em mono se o perfil o pede.
+  function pcmFor(buf, p, s0, s1) {
     let chans;
     if (p.channels === 1 || buf.numberOfChannels === 1) {
-      const n = buf.length, mono = new Float32Array(n);
+      const n = s1 - s0, mono = new Float32Array(n);
       const nc = buf.numberOfChannels;
-      for (let c = 0; c < nc; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) mono[i] += d[i] / nc; }
+      for (let c = 0; c < nc; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) mono[i] += d[s0 + i] / nc; }
       chans = [mono];
     } else {
-      chans = [buf.getChannelData(0).slice(), buf.getChannelData(1).slice()];
+      chans = [buf.getChannelData(0).slice(s0, s1), buf.getChannelData(1).slice(s0, s1)];
     }
     const kbps = chans.length === 1 && p.channels === 2 ? Math.round(p.kbps / 2 / 32) * 32 || 64 : p.kbps;
+    return { chans, kbps };
+  }
+  function encodeMp3(chans, sampleRate, kbps, onProgress) {
     return new Promise((res, rej) => {
       const w = makeWorker();
       w.onmessage = (e) => {
         const m = e.data;
         if (m.type === 'progress') onProgress(m.pct / 100);
-        else if (m.type === 'done') { w.terminate(); res({ blob: m.blob, duration: buf.duration }); }
+        else if (m.type === 'done') { w.terminate(); res(m.blob); }
         else { w.terminate(); rej(new Error('A compressão falhou: ' + m.message)); }
       };
       w.onerror = (e) => { w.terminate(); rej(new Error('A compressão falhou' + (e.message ? ': ' + e.message : '.'))); };
-      w.postMessage({ channels: chans, sampleRate: buf.sampleRate, kbps }, chans.map((c) => c.buffer));
+      w.postMessage({ channels: chans, sampleRate, kbps }, chans.map((c) => c.buffer));
     });
+  }
+  async function compress(file, key, onProgress) {
+    const buf = await decode(file);
+    const { chans, kbps } = pcmFor(buf, PROFILES[key], 0, buf.length);
+    return { blob: await encodeMp3(chans, buf.sampleRate, kbps, onProgress), duration: buf.duration };
+  }
+  // Um bocado [a, b] (segundos) de áudio já descodificado, em MP3 (para os clips).
+  async function encodeRange(buf, key, a, b, onProgress) {
+    const s0 = Math.max(0, Math.floor(a * buf.sampleRate)), s1 = Math.min(buf.length, Math.ceil(b * buf.sampleRate));
+    const { chans, kbps } = pcmFor(buf, PROFILES[key], s0, s1);
+    return { blob: await encodeMp3(chans, buf.sampleRate, kbps, onProgress), duration: (s1 - s0) / buf.sampleRate };
   }
 
   $('#up-go').addEventListener('click', async () => {
