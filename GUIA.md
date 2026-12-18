@@ -29,7 +29,15 @@ Ao carregar, a app sugere uma data e tu podes mudá-la:
 
 ### 1. Alojamento (já feito)
 
-A app está publicada no GitHub Pages em <https://silvinohenriques.github.io/Soundbite/>, a partir do repositório <https://github.com/silvinohenriques/soundbite>. Cada atualização do código no ramo `main` fica online em um ou dois minutos.
+A app está publicada no GitHub Pages em <https://soundbite.moondrafts.dev/>, a partir do repositório <https://github.com/silvinohenriques/soundbite>. Cada atualização do código no ramo `main` fica online em um ou dois minutos.
+
+O endereço usa o domínio próprio `moondrafts.dev` (comprado no Cloudflare), com um subdomínio por projeto. Como está ligado:
+
+- No repositório, o ficheiro `CNAME` tem `soundbite.moondrafts.dev`.
+- No Cloudflare, **DNS > Records**: registo `CNAME` com nome `soundbite` e destino `silvinohenriques.github.io`, com o proxy **desligado** (nuvem cinzenta, "DNS only"), para o GitHub conseguir emitir o certificado HTTPS.
+- No GitHub, **Settings > Pages**: *Custom domain* `soundbite.moondrafts.dev` e **Enforce HTTPS** ligado. Os domínios `.dev` só abrem em HTTPS.
+- Os endereços antigos (`https://silvinohenriques.github.io/Soundbite/…`, incluindo links da banda e "ouve isto" já enviados) são redirecionados pelo GitHub para o domínio novo.
+- O login guardado no telemóvel fica preso ao endereço: no domínio novo é preciso entrar outra vez uma vez, e quem instalou a app no ecrã principal deve instalá-la de novo a partir do endereço novo.
 
 ### 2. Criar o login Google na Google Cloud
 
@@ -42,7 +50,7 @@ A app está publicada no GitHub Pages em <https://silvinohenriques.github.io/Sou
    - Deixa a app em modo **Teste**. Como só tu a usas, não é preciso pedir verificação à Google. Ao entrar vais ver um aviso "a Google não verificou esta app": carrega em **Continuar**.
 4. Em **APIs e serviços > Credenciais > Criar credenciais > ID de cliente OAuth**:
    - Tipo: **Aplicação Web**.
-   - Em **Origens JavaScript autorizadas** põe `https://silvinohenriques.github.io` (sem `/Soundbite` no fim).
+   - Em **Origens JavaScript autorizadas** põe `https://soundbite.moondrafts.dev` (sem `/` no fim).
    - Copia o **ID de cliente** (termina em `.apps.googleusercontent.com`).
 
 Já não é precisa nenhuma chave de API nem partilhar a pasta.
@@ -60,7 +68,7 @@ Ou, mais simples, envia o ID de cliente ao Claude, que o põe na app e publica.
 
 ### 4. Primeira utilização
 
-1. Abre https://silvinohenriques.github.io/Soundbite/ no telemóvel e carrega em **Entrar com Google**.
+1. Abre https://soundbite.moondrafts.dev/ no telemóvel e carrega em **Entrar com Google**.
 2. Carrega em **Criar a pasta**.
 3. Carrega em **Carregar** para enviar as primeiras gravações.
 
@@ -89,7 +97,7 @@ Até aqui a app estava em modo de **Teste** na Google, que só deixa entrar os e
 
 ### A. Política de privacidade (já está na app)
 
-A política está em <https://silvinohenriques.github.io/Soundbite/privacidade.html> e tem ligação no ecrã de entrada. O email de contacto é `soundbite-suporte@googlegroups.com` (um Grupo Google, para não expor o email pessoal). É também este o email de suporte a pôr no ecrã de consentimento OAuth.
+A política está em <https://soundbite.moondrafts.dev/privacidade.html> e tem ligação no ecrã de entrada. O email de contacto é `soundbite-suporte@googlegroups.com` (um Grupo Google, para não expor o email pessoal). É também este o email de suporte a pôr no ecrã de consentimento OAuth.
 
 ### B. Registo de utilizadores com o Firebase (gratuito)
 
@@ -100,10 +108,10 @@ O Firebase Authentication guarda a lista de quem entrou na app: email, data de i
 3. Desliga o **Google Analytics** (não é preciso) e conclui.
 4. No menu da esquerda: **Criação (Build) > Authentication > Começar**.
 5. Separador **Método de início de sessão** > **Google** > **Ativar**. Escolhe o teu email como email de suporte e guarda.
-6. Separador **Definições > Domínios autorizados** > **Adicionar domínio**: `silvinohenriques.github.io`.
+6. Separador **Definições > Domínios autorizados** > **Adicionar domínio**: `soundbite.moondrafts.dev`.
 7. Na roda dentada ao lado de *Visão geral do projeto* > **Definições do projeto** > **Geral** > em *As tuas apps* carrega no ícone **Web** (`</>`). Nome: Soundbite. **Não** ligues o Firebase Hosting. Carrega em **Registar app**.
 8. Aparece um bloco de código com `apiKey: "AIza…"`. Envia esse valor ao Claude (ou põe-no em `config.js`, em `firebaseApiKey`).
-9. (Recomendado) Na Google Cloud, em **APIs e serviços > Credenciais**, abre a chave *Browser key (auto created by Firebase)* e restringe-a a **Referenciadores HTTP** `https://silvinohenriques.github.io/*`.
+9. (Recomendado) Na Google Cloud, em **APIs e serviços > Credenciais**, abre a chave *Browser key (auto created by Firebase)* e restringe-a a **Referenciadores HTTP** `https://soundbite.moondrafts.dev/*`.
 
 **Ver quem usa:** Firebase > **Authentication > Utilizadores**. Cada linha tem o email, a data de criação (inscrição) e a do último início de sessão.
 
@@ -115,9 +123,9 @@ Na Google Cloud, projeto Soundbite, **Google Auth Platform** (ou *APIs e serviç
 
 1. **Marca (Branding)**:
    - Nome da app: Soundbite. Email de apoio ao utilizador: o teu.
-   - Página inicial da aplicação: `https://silvinohenriques.github.io/Soundbite/`
-   - Link da política de privacidade: `https://silvinohenriques.github.io/Soundbite/privacidade.html`
-   - Domínios autorizados: `silvinohenriques.github.io`. Se a Google pedir para provar que o domínio é teu, segue a ligação para a Search Console, escolhe **Prefixo do URL** com `https://silvinohenriques.github.io/` e o método **Ficheiro HTML**: envia esse ficheiro ao Claude para o pôr no repositório.
+   - Página inicial da aplicação: `https://soundbite.moondrafts.dev/`
+   - Link da política de privacidade: `https://soundbite.moondrafts.dev/privacidade.html`
+   - Domínios autorizados: `moondrafts.dev` (a Google só aceita o domínio principal, sem o `soundbite.`). Se a Google pedir para provar que o domínio é teu, segue a ligação para a Search Console, escolhe **Domínio** com `moondrafts.dev` e o método por registo DNS: a Search Console oferece-se para criar o registo TXT no Cloudflare sozinha.
    - **Não** carregues logótipo: isso obriga a uma verificação da Google que demora dias.
 2. **Público (Audience)** > **Publicar app** > confirmar. O estado passa de *Teste* para *Em produção*.
 
@@ -139,13 +147,13 @@ Há três formas de abrir a app:
 | Quem | Como entra | O que pode fazer |
 |---|---|---|
 | Tu (dono) | Endereço normal, com login Google | Tudo: carregar, mudar nomes, gerir membros |
-| Membros da banda | Link da banda (`…/Soundbite/?banda=…`), com a conta Google do email que adicionaste | Ouvir, descarregar e comentar todos os ensaios. Não muda nomes, não apaga, não carrega |
-| Amigos | Link "ouve isto" (`…/Soundbite/?ouvir=…`), sem login | Ouvir uma só gravação, numa página simples com um botão de play. Não vê comentários |
+| Membros da banda | Link da banda (`soundbite.moondrafts.dev/?banda=…`), com a conta Google do email que adicionaste | Ouvir, descarregar e comentar todos os ensaios. Não muda nomes, não apaga, não carrega |
+| Amigos | Link "ouve isto" (`soundbite.moondrafts.dev/?ouvir=…`), sem login | Ouvir uma só gravação, numa página simples com um botão de play. Não vê comentários |
 
 - **Membros da banda:** no topo da app, botão com as duas pessoas > escreve o email Google de cada pessoa > **Adicionar**. Depois **Enviar link da banda** (por exemplo para o grupo do WhatsApp). Cada membro abre o link, carrega em **Entrar com Google** uma vez e passa a ver todos os ensaios. Quem não estiver na lista vê "Ainda não tens acesso".
 - **Remover um membro:** no mesmo ecrã, caixote ao lado do email (toca duas vezes). Deixa logo de ver a lista de ensaios e os comentários.
 - **Ouve isto:** em cada gravação, botão de partilhar (a seta para cima) > **Enviar link**. O amigo vê o nome da gravação, da banda e do ensaio e um botão de play. Não vê os outros ensaios. **Desligar este link** corta o acesso.
-- Se num telemóvel abriste o link da banda e queres voltar a entrar como dono, abre `…/Soundbite/?dono`.
+- Se num telemóvel abriste o link da banda e queres voltar a entrar como dono, abre `soundbite.moondrafts.dev/?dono`.
 
 **Como funciona por dentro.** A lista de membros, a lista de ensaios que eles veem e os comentários ficam no Firestore do Firebase, e as regras (`firestore.rules`) só deixam entrar o dono e os emails da lista. O som continua a vir do teu Drive. Ao adicionares o primeiro membro, a pasta da banda fica "qualquer pessoa com o link pode ver" (sem isso a app de um membro não consegue tocar as gravações), e é também partilhada com o email de cada membro, que a vê em *Partilhados comigo*. Os endereços das gravações só chegam a quem é membro. Quando removes o último membro, a pasta volta a ser privada.
 
@@ -156,7 +164,7 @@ Limite a ter em conta: quem foi membro e guardou o endereço direto de uma grava
 O link "ouve isto" funciona sem login e os membros da banda não têm acesso ao teu Drive, por isso a app precisa de uma chave da API para tocar o que está partilhado.
 
 1. Em <https://console.cloud.google.com/>, no mesmo projeto "Soundbite", vai a **APIs e serviços > Credenciais > Criar credenciais > Chave de API**.
-2. Abre a chave criada e em **Restrições da aplicação** escolhe **Sites (referenciadores HTTP)** e adiciona `https://silvinohenriques.github.io/*`.
+2. Abre a chave criada e em **Restrições da aplicação** escolhe **Sites (referenciadores HTTP)** e adiciona `https://soundbite.moondrafts.dev/*`.
 3. Em **Restrições da API** escolhe **Restringir chave** e marca só **Google Drive API**. Guarda.
 4. Envia a chave ao Claude, que a põe em `config.js` (`googleApiKey`) e publica.
 

@@ -1,6 +1,6 @@
 # Soundbite
 
-App web para ouvir e organizar as gravações dos ensaios da banda. Endereço: https://silvinohenriques.github.io/Soundbite/
+App web para ouvir e organizar as gravações dos ensaios da banda. Endereço: https://soundbite.moondrafts.dev/
 
 ## Guia de configuração (versão pessoal)
 
@@ -39,7 +39,7 @@ Ao carregar, a app sugere uma data e tu podes mudá-la:
 
 ### 1. Alojamento (já feito)
 
-A app está publicada no GitHub Pages em <https://silvinohenriques.github.io/Soundbite/>, a partir do repositório <https://github.com/silvinohenriques/soundbite>. Cada atualização do código no ramo `main` fica online em um ou dois minutos.
+A app está publicada no GitHub Pages em <https://soundbite.moondrafts.dev/>, a partir do repositório <https://github.com/silvinohenriques/soundbite>. Cada atualização do código no ramo `main` fica online em um ou dois minutos.
 
 ### 2. Criar o login Google na Google Cloud
 
@@ -52,7 +52,7 @@ A app está publicada no GitHub Pages em <https://silvinohenriques.github.io/Sou
    - Deixa a app em modo **Teste**. Como só tu a usas, não é preciso pedir verificação à Google. Ao entrar vais ver um aviso "a Google não verificou esta app": carrega em **Continuar**.
 4. Em **APIs e serviços > Credenciais > Criar credenciais > ID de cliente OAuth**:
    - Tipo: **Aplicação Web**.
-   - Em **Origens JavaScript autorizadas** põe `https://silvinohenriques.github.io` (sem `/Soundbite` no fim).
+   - Em **Origens JavaScript autorizadas** põe `https://soundbite.moondrafts.dev` (sem `/` no fim).
    - Copia o **ID de cliente** (termina em `.apps.googleusercontent.com`).
 
 Já não é precisa nenhuma chave de API nem partilhar a pasta.
@@ -70,7 +70,7 @@ Ou, mais simples, envia o ID de cliente ao Claude, que o põe na app e publica.
 
 ### 4. Primeira utilização
 
-1. Abre https://silvinohenriques.github.io/Soundbite/ no telemóvel e carrega em **Entrar com Google**.
+1. Abre https://soundbite.moondrafts.dev/ no telemóvel e carrega em **Entrar com Google**.
 2. Carrega em **Criar a pasta**.
 3. Carrega em **Carregar** para enviar as primeiras gravações.
 
