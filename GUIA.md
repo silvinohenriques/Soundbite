@@ -234,6 +234,8 @@ Enquanto a app estiver em *Development*, só a tua conta Dropbox se consegue lig
 
 O essencial é grátis com **1 banda tua** por conta. Ser membro das bandas de outros não tem limite. **Mais bandas na mesma conta** é do plano Banda (os avisos de gravação nova e a cópia de segurança noutro serviço aparecem como "brevemente"). Quem já tinha mais de uma banda continua a usá-las todas; só não cria novas.
 
+**Partir em clips** (plano Banda): no lápis de uma gravação, "Partir…" abre a forma de onda da gravação inteira. Toca para ouvir a partir de um sítio, carrega em **Cortar aqui** onde começa cada música ou take (ou **Sugerir cortes**, que procura as pausas pelo volume), dá nome a cada clip e desmarca o que não interessa (conversa entre takes). Os clips ficam no mesmo ensaio; a gravação inteira só vai para os Apagados se marcares essa opção. Tudo é feito no telemóvel: o som não é enviado para nenhum serviço. Gravações MP3 (as comprimidas pela app) são cortadas sem voltar a comprimir; as outras são comprimidas em MP3 no aparelho. No modo de demonstração experimenta-se sem plano.
+
 O pagamento ainda não está ligado. Por agora o botão do plano junta a pessoa a uma lista de espera.
 
 - **Regras**: depois desta versão, volta a colar `firestore.rules` em Firebase > Firestore Database > Regras e carrega em **Publicar**. Sem isso, as bandas novas não ficam registadas (sem membros nem comentários).
